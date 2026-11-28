@@ -84,3 +84,10 @@ def test_loss_w_matches_hand_calculation():
     from bench.physics import loss_w
     # 19.25 A on 50 m of 6 mm2: 3 x 19.25^2 x 1.25 x 3.08 ohm/km x 0.05 km = 214.0 W
     assert loss_w(19.25, 3.08, 50) == pytest.approx(214.0, abs=0.1)
+
+
+def test_generated_floor_solves_and_verifies():
+    from benchmark_data.scale import generate
+    p = generate(3, 1)
+    r = solve(p)
+    assert len(p["rooms"]) == 12 and r["status"] == "Optimal" and verify(p, r["design"])["errors"] == []

@@ -29,7 +29,8 @@ CUTS = frozenset({"cap", "room", "chain"})
 TANGENTS = 32
 
 
-def solve(p: dict, relax: bool = False, cuts: frozenset = CUTS, objective: str = "build") -> dict:
+def solve(p: dict, relax: bool = False, cuts: frozenset = CUTS, objective: str = "build",
+          time_limit: float | None = None) -> dict:
     """relax=True solves the LP relaxation. cuts picks the valid inequalities of paper/02-formulation.qmd.
     objective="lifetime" adds the present value of Joule losses (eq. 2.10), with f^2 under-estimated by tangents."""
     banned = {frozenset(e) for e in p["banned_edges"]}
@@ -44,7 +45,9 @@ def solve(p: dict, relax: bool = False, cuts: frozenset = CUTS, objective: str =
 
     h = highspy.Highs()
     h.setOptionValue("output_flag", False)
-    h.setOptionValue("mip_rel_gap", 0.0)  # "Optimal" must mean proven, not within HiGHS's default 0.01 %
+    h.setOptionValue("mip_rel_gap", 0.0)
+    if time_limit:
+        h.setOptionValue("time_limit", float(time_limit))  # "Optimal" must mean proven, not within HiGHS's default 0.01 %
     y, f = {}, {}
     for u, v, L in arcs:
         for c in sizes:
@@ -85,7 +88,8 @@ def solve(p: dict, relax: bool = False, cuts: frozenset = CUTS, objective: str =
     h.minimize()
     seconds = time.perf_counter() - t0
     status = h.modelStatusToString(h.getModelStatus())
-    if status != "Optimal":
+    has_design = status == "Optimal" or (status == "Time limit reached" and h.getInfo().primal_solution_status == 2)
+    if not has_design:
         return {"status": status, "design": None, "cost_usd": None, "solver_seconds": seconds}
     if relax:
         return {"status": status, "design": None, "cost_usd": round(h.getInfo().objective_function_value, 2),

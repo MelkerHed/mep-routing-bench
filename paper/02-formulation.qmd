@@ -246,6 +246,23 @@ What "optimal" means here needs three qualifiers.
 
 This also changes what the benchmark asks of an LLM. Choosing the smallest cable that passes the drop limit is a rule an LLM can follow. Choosing the size that balances capital against discounted losses over a whole tree is an optimisation, and it is exactly where we expect the pure-LLM method to fall furthest behind.
 
+## How far does it scale?
+
+The test floor has 12 rooms. A real storey has hundreds. We generated floors with a spine corridor, branch corridors to both sides linked at every depth, and two rooms per branch node (`benchmark_data/scale.py`). The panel has a separate feeder to every spine node. The room types cycle as before. Each floor was solved with a limit of 10 minutes (`experiments/scaling.py`). The table reads the saved results and does not re-solve.
+
+```{python}
+#| code-summary: "Scaling results from experiments/scaling.json"
+import json
+from pathlib import Path
+res = pd.DataFrame(json.loads(Path("../experiments/scaling.json").read_text()))
+res = res.rename(columns={"cost_usd": "best design ($)", "bound_usd": "proven bound ($)", "gap_pct": "gap (%)"})
+res[["rooms", "cuts", "status", "best design ($)", "proven bound ($)", "gap (%)", "seconds"]].fillna("–").set_index(["rooms", "cuts"])
+```
+
+Solve time grows far faster than the floor. Doubling from 12 to 24 rooms multiplies it by 14 to 19. At 48 rooms the solver does not finish in 10 minutes, although its best design is proven within 1.7 % of optimal. At 100 and 200 rooms it finds no design at all in that time. The three inequalities also slow the small floors down: they tighten the bound, but they add constraints, and at this size the bound was not the bottleneck.
+
+Endra reports that Circuit Optimize handles a whole building in about a second. This formulation, solved as one MILP, is nowhere near that. A whole building needs either a much stronger formulation, a decomposition (for example one problem per panel zone), or a fast heuristic whose result is then measured against a proven bound. Chapter 3 compares these on the generated floors.
+
 ## What this means for the benchmark
 
 1. $Z^*$ is a proven optimum, not just the best design found. HiGHS closes the gap to zero, and the verifier checks the design independently. This is what makes the cost deltas of the LLM methods meaningful.
@@ -256,4 +273,4 @@ This also changes what the benchmark asks of an LLM. Choosing the smallest cable
 1. **Multi-commodity flow.** Give every room its own flow, $f^v_{as} \le y_{as}$. Its relaxation is known to be much stronger [@magnanti1984], at the cost of $|K|$ times more variables. Measure both the gap and the solve time.
 2. **The clash gap.** Find the inequality that removes the "fed from both corridors" fractional point, for example a cut-set inequality for every set of nodes that separates the riser from a room.
 3. **Insulation ageing.** A hotter cable ages faster. Add the insulation life as a function of conductor temperature, so that the lifetime objective also charges for early replacement.
-4. **Scaling.** Generate floors with 10, 50 and 200 rooms and plot solve time against size for each formulation. This is the experiment that tells us whether a C++ kernel is needed.
+4. **Scaling.** Close the gap between the 24-room and 200-room floors with the formulations and decompositions above, and decide from the timings whether a C++ kernel is needed.

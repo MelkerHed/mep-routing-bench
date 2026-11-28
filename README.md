@@ -15,7 +15,7 @@ The LLM never does spatial math. Every design, the MILP's included, is checked b
 `benchmark_data/floor_01.json` contains a riser, two corridors and 12 rooms. The data is made up for the demo. The task is to choose a radial tree of cable runs from the riser to every room, with a cable size per run, that minimises installed cost (length × (cable + install $/m)). The constraints:
 
 - The cable must carry the downstream current: I = P / (√3 · V · pf), at 400 V three-phase.
-- The voltage drop must stay within the limit: ΔV = √3 · I · R · L. The default is IEC 60364-5-52 Table G.52.1, which sets 3% for lighting and 5% for other loads. The US NEC 210.19 gives the same figures only as a non-binding informational note.
+- The voltage drop must stay within the limit, computed per IEC 60364-5-52 Annex G (see `paper/01-voltage-drop.qmd`). The default limit is IEC 60364-5-52 Table G.52.1, which sets 3% for lighting and 5% for other loads. The US NEC 210.19 gives the same figures only as a non-binding informational note.
 - The design must follow the playbook rules: banned corridor segments (clashes), a minimum cable size, and tighter limits.
 
 There are three cases in `benchmark_data/cases.json`: `base`, `clash` (S3 to S4 banned) and `strict` (6 mm² minimum, 2% limit).
@@ -31,7 +31,7 @@ pytest -q
 python -m agent_pipeline.experiment exact   # exact | pure_llm | agent
 ```
 
-The `pure_llm` and `agent` methods need `ANTHROPIC_API_KEY`. The default model is `claude-opus-5-5` at medium effort. Override them with `BENCH_MODEL` and `BENCH_EFFORT`.
+The `pure_llm` and `agent` methods need `ANTHROPIC_API_KEY`. The default model and effort are set in `bench/llm.py`. Override them with `BENCH_MODEL` and `BENCH_EFFORT`.
 
 With `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_HOST` set, the run becomes a Langfuse experiment. Without them, it scores locally.
 
