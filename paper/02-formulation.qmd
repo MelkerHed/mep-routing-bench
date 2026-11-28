@@ -169,6 +169,77 @@ pd.DataFrame(rows).set_index("case")
 
 The inequalities together cut the gap from about half of $Z^*$ to under a tenth in the base and strict cases. The clash case keeps a larger gap: with segment S3–S4 banned, the relaxation can feed the far rooms partly from each corridor, which no radial design can do. The single columns show that @prp-room does almost all the work on its own. Without it, the relaxation can feed a room with $y = 0.1$ on its only cable and still pass the full current, so it pays a tenth of that cable. The cap and chain inequalities add only a little on top.
 
+## What the rules cost
+
+### The price of each rule
+
+A solver that only reports "optimal" hides the most useful number for an engineer: what each rule costs. In a linear program that number is the shadow price, the dual value of the constraint. In a MILP it is not reliable, because the optimum moves in steps whenever a cable changes size, so the LP dual at one point says little about a finite change [@wolsey1998, ch. 2]. We measure it directly instead: solve again with the rule changed and take the difference in $Z^*$. Each solve takes about 0.1 s.
+
+```{python}
+#| code-summary: "Parametric re-solve: Z* with one rule changed at a time"
+base = cases()[0]["truth"]
+variants = [("baseline (IEC 3 % lighting, 5 % power)", {}),
+            ("corridor S3–S4 banned", {"banned_edges": [["S3", "S4"]]})]
+variants += [(f"lighting limit {x} %", {"vdrop_pct": {"lighting": x, "power": 5.0}}) for x in (2.0, 1.0, 0.5)]
+variants += [(f"power limit {x} %", {"vdrop_pct": {"lighting": 3.0, "power": x}}) for x in (4.0, 3.0, 2.0)]
+variants += [(f"minimum size {x} mm²", {"min_size_mm2": x}) for x in (6, 10)]
+z0 = solve(params(base))["cost_usd"]
+pd.DataFrame([{"rule": name, "Z* ($)": (z := solve(params(base | change))["cost_usd"]),
+               "price of the rule ($)": round(z - z0, 2)} for name, change in variants]).set_index("rule")
+```
+
+On this floor the banned corridor is by far the most expensive rule. The power limit has slack: it costs nothing at 4 % and only \$7 at 3 %. The lighting limit is cheap to 2 % and steep below 1.5 %. This is the table an engineer needs when a client asks for a stricter limit than the standard.
+
+### Cheapest to build is not cheapest to own
+
+Objective (2.1) counts only what the cable costs to buy and install. A cable also wastes power as heat for its whole life. A thicker cable costs more today but wastes less every year. The Joule loss of one three-phase cable is
+
+$$
+P_{\text{loss}} = 3\, I^2 R_\theta = 3\, I^2 \cdot 1.25\, r_{20} L, \tag{2.8}
+$$
+
+with the same hot resistance as @eq-iec. If the cable runs at its design current for an equivalent $T$ hours a year, energy costs $p$ per kWh, and money is discounted at rate $i$ over a life of $n$ years, the present value of one watt of loss is $\lambda = T\, p\, A(i, n) / 1000$, where
+
+$$
+A(i, n) = \sum_{t=1}^{n} (1+i)^{-t} = \frac{1 - (1+i)^{-n}}{i} \tag{2.9}
+$$
+
+is the annuity factor. This is a present value of an operating cost, not depreciation: depreciation spreads the purchase price over the years, whereas losses are new cash spent every year. The lifetime objective is
+
+$$
+\min \sum_{a, s} L_a c_s\, y_{as} + \lambda \sum_{a, s} 3 \cdot 1.25\, r_{20,s} L_a\, f_{as}^2. \tag{2.10}
+$$
+
+```{python}
+#| code-summary: "Machine check of (2.9) and the tangent bound below"
+assert d.eq_2_9_annuity() and d.tangent_error()
+print("annuity sum verified; tangent gap (f - t)^2 >= 0 with worst case D^2/4")
+```
+
+IEC 60287-3-2 gives the full economic method for choosing a cable size, including load growth and rising energy prices, which we leave out [@iec60287_3_2]. The data are illustrative: \$0.12 per kWh, 3,000 full-loss hours a year, 5 % discount rate and 25 years, so $A = 14.09$ and $\lambda \approx \$5.07$ per watt.
+
+The term $f^2$ makes (2.10) quadratic. Because $f^2$ is convex and we minimise, we replace it with a new variable $q_{as} \ge 2 t f_{as} - t^2$ for 32 points $t$ evenly spaced over $[0, \bar I_s]$. Each line is a tangent to $f^2$. The gap is $f^2 - (2tf - t^2) = (f - t)^2 \ge 0$, so the tangents never overestimate. Between two tangents a distance $D$ apart the worst gap is $D^2/4$. The solver therefore minimises a *lower bound* on the true lifetime cost, while the verifier computes the exact cost of the design found, which is an *upper bound*. The true optimum of (2.10) lies between the two.
+
+```{python}
+#| code-summary: "Build-optimal vs lifetime-optimal design, verified"
+from bench.verify import verify
+rows = []
+for c in cases():
+    p = params(c["truth"])
+    for obj in ("build", "lifetime"):
+        r = solve(p, objective=obj)
+        v = verify(p, r["design"])
+        assert v["errors"] == []
+        rows.append({"case": c["id"], "objective": obj, "build cost ($)": v["cost_usd"], "peak loss (W)": v["loss_w"],
+                     "lifetime cost ($)": v["lifetime_usd"],
+                     "lower bound ($)": r["cost_usd"] if obj == "lifetime" else "–"})
+pd.DataFrame(rows).set_index(["case", "objective"])
+```
+
+In every case the design that is cheapest to build is the most expensive to own. In the base case, spending about \$1,200 more on cable cuts the peak loss from about 1.4 kW to 0.4 kW. That saves about \$370 a year, so the thicker cables pay for themselves in about three years and cut the 25-year cost by about 44 %. The lower bound and the verified cost differ by less than \$3, so the found design is optimal to within 0.05 %.
+
+This also changes what the benchmark asks of an LLM. Choosing the smallest cable that passes the drop limit is a rule an LLM can follow. Choosing the size that balances capital against discounted losses over a whole tree is an optimisation, and it is exactly where we expect the pure-LLM method to fall furthest behind.
+
 ## What this means for the benchmark
 
 1. $Z^*$ is a proven optimum, not just the best design found. HiGHS closes the gap to zero, and the verifier checks the design independently. This is what makes the cost deltas of the LLM methods meaningful.
@@ -178,4 +249,5 @@ The inequalities together cut the gap from about half of $Z^*$ to under a tenth 
 
 1. **Multi-commodity flow.** Give every room its own flow, $f^v_{as} \le y_{as}$. Its relaxation is known to be much stronger [@magnanti1984], at the cost of $|K|$ times more variables. Measure both the gap and the solve time.
 2. **The clash gap.** Find the inequality that removes the "fed from both corridors" fractional point, for example a cut-set inequality for every set of nodes that separates the riser from a room.
-3. **Scaling.** Generate floors with 10, 50 and 200 rooms and plot solve time against size for each formulation. This is the experiment that tells us whether a C++ kernel is needed.
+3. **Insulation ageing.** A hotter cable ages faster. Add the insulation life as a function of conductor temperature, so that the lifetime objective also charges for early replacement.
+4. **Scaling.** Generate floors with 10, 50 and 200 rooms and plot solve time against size for each formulation. This is the experiment that tells us whether a C++ kernel is needed.

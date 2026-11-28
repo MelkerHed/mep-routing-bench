@@ -21,6 +21,21 @@ def vdrop_pct(current: float, r20_ohm_km: float, length_m: float, cos_phi: float
     return 100 * u / u0_v
 
 
+def loss_w(current: float, r20_ohm_km: float, length_m: float) -> float:
+    """Eq. (2.8): Joule loss of a balanced 3-phase cable, P = 3 I^2 R, with R at operating temperature."""
+    return 3 * current**2 * HOT_FACTOR * r20_ohm_km / 1000 * length_m
+
+
+def annuity_factor(rate: float, years: int) -> float:
+    """Eq. (2.9): present value of 1 per year for `years` years at discount `rate`."""
+    return (1 - (1 + rate) ** -years) / rate
+
+
+def loss_usd_per_w(econ: dict) -> float:
+    """Present value in $ of 1 W of peak loss: hours at peak-equivalent loss x price x annuity factor."""
+    return econ["loss_hours_per_year"] / 1000 * econ["energy_usd_kwh"] * annuity_factor(econ["discount_rate"], econ["years"])
+
+
 def swamee_jain(re: float, rel_roughness: float) -> float:
     """Darcy friction factor. Valid only for 5e3 <= Re <= 1e8 and 1e-6 <= eps/D <= 1e-2 (Swamee & Jain 1976)."""
     if not (5e3 <= re <= 1e8 and 1e-6 <= rel_roughness <= 1e-2):

@@ -14,3 +14,19 @@ def prop_2_big_m_is_smallest_valid() -> bool:
     ua, ub, M, d = sp.symbols("u_a u_b M d", positive=True)
     worst = (ub - ua + M).subs({ua: M, ub: 0})
     return worst == 0 and sp.simplify((ub - ua + M - d).subs({ua: M, ub: 0})) == -d
+
+
+def eq_2_9_annuity() -> bool:
+    """sum_{t=1}^{N} (1+i)^-t equals (1 - (1+i)^-N) / i."""
+    i, t = sp.symbols("i t", positive=True)
+    N = sp.Symbol("N", integer=True, positive=True)
+    lhs = sp.summation((1 + i) ** -t, (t, 1, N))
+    return sp.simplify(lhs - (1 - (1 + i) ** -N) / i) == 0
+
+
+def tangent_error() -> bool:
+    """f^2 - (2 t f - t^2) = (f - t)^2 >= 0, so tangents never over-estimate; between tangents at t and t + D the
+    worst gap is at the midpoint, where it equals D^2 / 4."""
+    f, t, D = sp.symbols("f t D", positive=True)
+    gap = f**2 - (2 * t * f - t**2)
+    return sp.expand(gap - (f - t) ** 2) == 0 and sp.simplify(gap.subs(f, t + D / 2) - D**2 / 4) == 0

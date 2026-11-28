@@ -69,3 +69,12 @@ def test_cuts_keep_the_optimum_and_raise_the_lp_bound():
 def test_formulation_derivations_hold():
     from derivations import formulation as d
     assert d.prop_1_cycle_telescopes() and d.prop_2_big_m_is_smallest_valid()
+
+
+def test_lifetime_design_is_cheaper_to_own_and_bracketed():
+    p = params(cases()[0]["truth"])
+    build = verify(p, solve(p)["design"])
+    r = solve(p, objective="lifetime")
+    life = verify(p, r["design"])
+    assert life["errors"] == [] and life["lifetime_usd"] < build["lifetime_usd"]
+    assert r["cost_usd"] <= life["lifetime_usd"] <= r["cost_usd"] * 1.001  # tangents give a lower bound

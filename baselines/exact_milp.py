@@ -20,14 +20,18 @@ import time
 
 import highspy
 
-from bench.physics import current_a, vdrop_pct
+from bench.physics import current_a, loss_usd_per_w, loss_w, vdrop_pct
 
 
 CUTS = frozenset({"cap", "room", "chain"})
 
 
-def solve(p: dict, relax: bool = False, cuts: frozenset = CUTS) -> dict:
-    """relax=True solves the LP relaxation. cuts picks the valid inequalities of paper/02-formulation.qmd."""
+TANGENTS = 32
+
+
+def solve(p: dict, relax: bool = False, cuts: frozenset = CUTS, objective: str = "build") -> dict:
+    """relax=True solves the LP relaxation. cuts picks the valid inequalities of paper/02-formulation.qmd.
+    objective="lifetime" adds the present value of Joule losses (eq. 2.10), with f^2 under-estimated by tangents."""
     banned = {frozenset(e) for e in p["banned_edges"]}
     rooms = p["rooms"]
     sizes = [c for c in p["cables"] if c["size_mm2"] >= p["min_size_mm2"]]
@@ -49,6 +53,11 @@ def solve(p: dict, relax: bool = False, cuts: frozenset = CUTS) -> dict:
             cap = min(c["amp_a"], total) if "cap" in cuts else c["amp_a"]
             f[k] = h.addVariable(lb=0, ub=cap)
             h.addConstr(f[k] <= cap * y[k])
+            if objective == "lifetime":  # q >= f^2 via tangents at t: q >= 2 t f - t^2
+                q = h.addVariable(lb=0, obj=loss_usd_per_w(p["economics"]) * loss_w(1.0, c["r_ohm_km"], L))
+                for i in range(1, TANGENTS + 1):
+                    t = cap * i / TANGENTS
+                    h.addConstr(q - 2 * t * f[k] >= -t * t)
     u_var = {n: h.addVariable(lb=0, ub=0 if n == p["riser"] else big_m) for n in p["nodes"]}
 
     for n in p["nodes"]:

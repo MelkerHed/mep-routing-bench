@@ -32,7 +32,9 @@ cables = [
 ]
 
 floor = {"id": "floor_01", "voltage_v": 400, "power_factor": 0.9, "riser": "R", "install_usd_m": 8.0,
-         "nodes": nodes, "edges": edges, "cables": cables, "rooms": rooms}
+         "nodes": nodes, "edges": edges, "cables": cables, "rooms": rooms,
+         # Lifetime cost of losses (chapter 2). Illustrative: price, equivalent full-loss hours, discount rate, life.
+         "economics": {"energy_usd_kwh": 0.12, "loss_hours_per_year": 3000, "discount_rate": 0.05, "years": 25}}
 
 rds_text = "\n".join(f"Room {rid} ({r['name']}): {r['kw']} kW, {r['category']} circuit." for rid, r in rooms.items())
 DEFAULT = {"banned_edges": [], "min_size_mm2": 0, "vdrop_pct": {"lighting": 3.0, "power": 5.0}}

@@ -3,7 +3,7 @@ import networkx as nx
 
 import math
 
-from bench.physics import current_a, vdrop_pct
+from bench.physics import current_a, loss_usd_per_w, loss_w, vdrop_pct
 
 
 def verify(p: dict, design: dict) -> dict:
@@ -58,10 +58,12 @@ def verify(p: dict, design: dict) -> dict:
     u0 = p["voltage_v"] / math.sqrt(3)
     drop = {riser: 0.0}
     worst = 0.0
+    loss = 0.0
     for u, v in nx.bfs_edges(t, riser):
         e = t.edges[u, v]
         if amps[v] > e["cable"]["amp_a"]:
             errors.append(f"{u}->{v}: {amps[v]:.1f} A exceeds {e['cable']['amp_a']} A for {e['cable']['size_mm2']} mm2")
+        loss += loss_w(amps[v], e["cable"]["r_ohm_km"], e["length"])
         drop[v] = drop[u] + vdrop_pct(amps[v], e["cable"]["r_ohm_km"], e["length"], p["power_factor"], u0)
         if v in rooms:
             pct = drop[v]
@@ -69,4 +71,7 @@ def verify(p: dict, design: dict) -> dict:
             limit = p["vdrop_pct"][rooms[v]["category"]]
             if pct > limit + 1e-9:
                 errors.append(f"{v}: voltage drop {pct:.2f}% exceeds {limit}%")
-    return {"errors": errors, "cost_usd": round(cost, 2), "max_vdrop_pct": round(worst, 3)}
+    out = {"errors": errors, "cost_usd": round(cost, 2), "max_vdrop_pct": round(worst, 3), "loss_w": round(loss, 1)}
+    if "economics" in p:
+        out["lifetime_usd"] = round(cost + loss_usd_per_w(p["economics"]) * loss, 2)
+    return out

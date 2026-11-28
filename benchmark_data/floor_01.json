@@ -405,5 +405,11 @@
    "kw": 12.0,
    "category": "power"
   }
+ },
+ "economics": {
+  "energy_usd_kwh": 0.12,
+  "loss_hours_per_year": 3000,
+  "discount_rate": 0.05,
+  "years": 25
  }
 }
