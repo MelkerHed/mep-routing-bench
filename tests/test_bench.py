@@ -77,4 +77,10 @@ def test_lifetime_design_is_cheaper_to_own_and_bracketed():
     r = solve(p, objective="lifetime")
     life = verify(p, r["design"])
     assert life["errors"] == [] and life["lifetime_usd"] < build["lifetime_usd"]
-    assert r["cost_usd"] <= life["lifetime_usd"] <= r["cost_usd"] * 1.001  # tangents give a lower bound
+    assert r["bound_usd"] <= life["lifetime_usd"] <= r["bound_usd"] * 1.001  # tangents give a proven lower bound
+
+
+def test_loss_w_matches_hand_calculation():
+    from bench.physics import loss_w
+    # 19.25 A on 50 m of 6 mm2: 3 x 19.25^2 x 1.25 x 3.08 ohm/km x 0.05 km = 214.0 W
+    assert loss_w(19.25, 3.08, 50) == pytest.approx(214.0, abs=0.1)

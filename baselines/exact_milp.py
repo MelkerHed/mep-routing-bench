@@ -44,6 +44,7 @@ def solve(p: dict, relax: bool = False, cuts: frozenset = CUTS, objective: str =
 
     h = highspy.Highs()
     h.setOptionValue("output_flag", False)
+    h.setOptionValue("mip_rel_gap", 0.0)  # "Optimal" must mean proven, not within HiGHS's default 0.01 %
     y, f = {}, {}
     for u, v, L in arcs:
         for c in sizes:
@@ -91,7 +92,9 @@ def solve(p: dict, relax: bool = False, cuts: frozenset = CUTS, objective: str =
                 "solver_seconds": seconds}
     vals = {k: h.val(v) for k, v in y.items()}
     design = {"arcs": [{"from": k[0], "to": k[1], "size_mm2": k[2]} for k, v in vals.items() if v > 0.5]}
-    return {"status": status, "design": design, "cost_usd": round(h.getInfo().objective_function_value, 2),
+    info = h.getInfo()
+    return {"status": status, "design": design, "cost_usd": round(info.objective_function_value, 2),
+            "bound_usd": round(info.mip_dual_bound, 2),
             "solver_seconds": seconds}
 
 

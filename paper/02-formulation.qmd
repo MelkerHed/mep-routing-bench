@@ -232,11 +232,17 @@ for c in cases():
         assert v["errors"] == []
         rows.append({"case": c["id"], "objective": obj, "build cost ($)": v["cost_usd"], "peak loss (W)": v["loss_w"],
                      "lifetime cost ($)": v["lifetime_usd"],
-                     "lower bound ($)": r["cost_usd"] if obj == "lifetime" else "–"})
+                     "lower bound ($)": r["bound_usd"] if obj == "lifetime" else "–"})
 pd.DataFrame(rows).set_index(["case", "objective"])
 ```
 
 In every case the design that is cheapest to build is the most expensive to own. In the base case, spending about \$1,200 more on cable cuts the peak loss from about 1.4 kW to 0.4 kW. That saves about \$370 a year, so the thicker cables pay for themselves in about three years and cut the 25-year cost by about 44 %. The lower bound and the verified cost differ by less than \$3, so the found design is optimal to within 0.05 %.
+
+What "optimal" means here needs three qualifiers.
+
+1. **Optimal for the model, not for the building.** The bracket is exact for objective (2.10) with the data in the floor file. Those data are illustrative. The model also keeps the factor 1.25 for every cable, although a thick, lightly loaded cable runs cooler and loses less. That overstates the loss of exactly the cables the lifetime objective prefers, so the advantage of the lifetime design is, if anything, understated. Routes are limited to the corridors in the graph.
+2. **The lower bound is the solver's proven bound.** A MILP solver normally stops once its best design is within a tolerance of its best bound; HiGHS's default is 0.01 %. We set that tolerance to zero and take the lower bound from the solver's dual bound, not from the value of the design it found. The two are then equal up to floating-point tolerance.
+3. **The upper bound shares code with the solver.** The verifier computes losses with the same `loss_w` as the solver, so an error in that one function would move both bounds together. The test `test_loss_w_matches_hand_calculation` checks `loss_w` against a hand calculation for the server-room cable of @sec-vdrop (214 W), which guards against that.
 
 This also changes what the benchmark asks of an LLM. Choosing the smallest cable that passes the drop limit is a rule an LLM can follow. Choosing the size that balances capital against discounted losses over a whole tree is an optimisation, and it is exactly where we expect the pure-LLM method to fall furthest behind.
 
