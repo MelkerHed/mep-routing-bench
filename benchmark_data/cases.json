@@ -1,0 +1,46 @@
+[
+ {
+  "id": "base",
+  "playbook_text": "Follow IEC 60364-5-52: 3% voltage drop for lighting, 5% for other loads.",
+  "truth": {
+   "banned_edges": [],
+   "min_size_mm2": 0,
+   "vdrop_pct": {
+    "lighting": 3.0,
+    "power": 5.0
+   }
+  },
+  "rds_text": "Room RS1 (Office): 3.0 kW, power circuit.\nRoom RM1 (Lab): 8.0 kW, power circuit.\nRoom RS2 (Lighting zone): 1.5 kW, lighting circuit.\nRoom RM2 (Server room): 12.0 kW, power circuit.\nRoom RS3 (Office): 3.0 kW, power circuit.\nRoom RM3 (Lab): 8.0 kW, power circuit.\nRoom RS4 (Lighting zone): 1.5 kW, lighting circuit.\nRoom RM4 (Server room): 12.0 kW, power circuit.\nRoom RS5 (Office): 3.0 kW, power circuit.\nRoom RM5 (Lab): 8.0 kW, power circuit.\nRoom RS6 (Lighting zone): 1.5 kW, lighting circuit.\nRoom RM6 (Server room): 12.0 kW, power circuit."
+ },
+ {
+  "id": "clash",
+  "playbook_text": "Same limits as IEC 60364-5-52 (3% lighting, 5% other). Ductwork clash: no cable may run in the corridor segment between S3 and S4.",
+  "truth": {
+   "banned_edges": [
+    [
+     "S3",
+     "S4"
+    ]
+   ],
+   "min_size_mm2": 0,
+   "vdrop_pct": {
+    "lighting": 3.0,
+    "power": 5.0
+   }
+  },
+  "rds_text": "Room RS1 (Office): 3.0 kW, power circuit.\nRoom RM1 (Lab): 8.0 kW, power circuit.\nRoom RS2 (Lighting zone): 1.5 kW, lighting circuit.\nRoom RM2 (Server room): 12.0 kW, power circuit.\nRoom RS3 (Office): 3.0 kW, power circuit.\nRoom RM3 (Lab): 8.0 kW, power circuit.\nRoom RS4 (Lighting zone): 1.5 kW, lighting circuit.\nRoom RM4 (Server room): 12.0 kW, power circuit.\nRoom RS5 (Office): 3.0 kW, power circuit.\nRoom RM5 (Lab): 8.0 kW, power circuit.\nRoom RS6 (Lighting zone): 1.5 kW, lighting circuit.\nRoom RM6 (Server room): 12.0 kW, power circuit."
+ },
+ {
+  "id": "strict",
+  "playbook_text": "Client standard: no cable smaller than 6 mm2 anywhere, and voltage drop must stay under 2% for every load.",
+  "truth": {
+   "banned_edges": [],
+   "min_size_mm2": 6,
+   "vdrop_pct": {
+    "lighting": 2.0,
+    "power": 2.0
+   }
+  },
+  "rds_text": "Room RS1 (Office): 3.0 kW, power circuit.\nRoom RM1 (Lab): 8.0 kW, power circuit.\nRoom RS2 (Lighting zone): 1.5 kW, lighting circuit.\nRoom RM2 (Server room): 12.0 kW, power circuit.\nRoom RS3 (Office): 3.0 kW, power circuit.\nRoom RM3 (Lab): 8.0 kW, power circuit.\nRoom RS4 (Lighting zone): 1.5 kW, lighting circuit.\nRoom RM4 (Server room): 12.0 kW, power circuit.\nRoom RS5 (Office): 3.0 kW, power circuit.\nRoom RM5 (Lab): 8.0 kW, power circuit.\nRoom RS6 (Lighting zone): 1.5 kW, lighting circuit.\nRoom RM6 (Server room): 12.0 kW, power circuit."
+ }
+]

@@ -1,0 +1,5 @@
+highspy>=1.16
+networkx>=3
+anthropic>=2.14
+langfuse>=5.2
+pytest

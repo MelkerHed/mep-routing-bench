@@ -1,0 +1,409 @@
+{
+ "id": "floor_01",
+ "voltage_v": 400,
+ "power_factor": 0.9,
+ "riser": "R",
+ "install_usd_m": 8.0,
+ "nodes": {
+  "R": {
+   "x": 0,
+   "y": -4,
+   "kind": "riser"
+  },
+  "S1": {
+   "x": 0,
+   "y": 0,
+   "kind": "waypoint"
+  },
+  "N1": {
+   "x": 0,
+   "y": 18,
+   "kind": "waypoint"
+  },
+  "RS1": {
+   "x": 0,
+   "y": -6,
+   "kind": "room"
+  },
+  "RM1": {
+   "x": 0,
+   "y": 9,
+   "kind": "room"
+  },
+  "S2": {
+   "x": 10,
+   "y": 0,
+   "kind": "waypoint"
+  },
+  "N2": {
+   "x": 10,
+   "y": 18,
+   "kind": "waypoint"
+  },
+  "RS2": {
+   "x": 10,
+   "y": -6,
+   "kind": "room"
+  },
+  "RM2": {
+   "x": 10,
+   "y": 9,
+   "kind": "room"
+  },
+  "S3": {
+   "x": 20,
+   "y": 0,
+   "kind": "waypoint"
+  },
+  "N3": {
+   "x": 20,
+   "y": 18,
+   "kind": "waypoint"
+  },
+  "RS3": {
+   "x": 20,
+   "y": -6,
+   "kind": "room"
+  },
+  "RM3": {
+   "x": 20,
+   "y": 9,
+   "kind": "room"
+  },
+  "S4": {
+   "x": 30,
+   "y": 0,
+   "kind": "waypoint"
+  },
+  "N4": {
+   "x": 30,
+   "y": 18,
+   "kind": "waypoint"
+  },
+  "RS4": {
+   "x": 30,
+   "y": -6,
+   "kind": "room"
+  },
+  "RM4": {
+   "x": 30,
+   "y": 9,
+   "kind": "room"
+  },
+  "S5": {
+   "x": 40,
+   "y": 0,
+   "kind": "waypoint"
+  },
+  "N5": {
+   "x": 40,
+   "y": 18,
+   "kind": "waypoint"
+  },
+  "RS5": {
+   "x": 40,
+   "y": -6,
+   "kind": "room"
+  },
+  "RM5": {
+   "x": 40,
+   "y": 9,
+   "kind": "room"
+  },
+  "S6": {
+   "x": 50,
+   "y": 0,
+   "kind": "waypoint"
+  },
+  "N6": {
+   "x": 50,
+   "y": 18,
+   "kind": "waypoint"
+  },
+  "RS6": {
+   "x": 50,
+   "y": -6,
+   "kind": "room"
+  },
+  "RM6": {
+   "x": 50,
+   "y": 9,
+   "kind": "room"
+  }
+ },
+ "edges": [
+  [
+   "R",
+   "S1",
+   4
+  ],
+  [
+   "S1",
+   "RS1",
+   6
+  ],
+  [
+   "S1",
+   "RM1",
+   9
+  ],
+  [
+   "N1",
+   "RM1",
+   9
+  ],
+  [
+   "S2",
+   "RS2",
+   6
+  ],
+  [
+   "S2",
+   "RM2",
+   9
+  ],
+  [
+   "N2",
+   "RM2",
+   9
+  ],
+  [
+   "S1",
+   "S2",
+   10
+  ],
+  [
+   "N1",
+   "N2",
+   10
+  ],
+  [
+   "S3",
+   "RS3",
+   6
+  ],
+  [
+   "S3",
+   "RM3",
+   9
+  ],
+  [
+   "N3",
+   "RM3",
+   9
+  ],
+  [
+   "S2",
+   "S3",
+   10
+  ],
+  [
+   "N2",
+   "N3",
+   10
+  ],
+  [
+   "S4",
+   "RS4",
+   6
+  ],
+  [
+   "S4",
+   "RM4",
+   9
+  ],
+  [
+   "N4",
+   "RM4",
+   9
+  ],
+  [
+   "S3",
+   "S4",
+   10
+  ],
+  [
+   "N3",
+   "N4",
+   10
+  ],
+  [
+   "S5",
+   "RS5",
+   6
+  ],
+  [
+   "S5",
+   "RM5",
+   9
+  ],
+  [
+   "N5",
+   "RM5",
+   9
+  ],
+  [
+   "S4",
+   "S5",
+   10
+  ],
+  [
+   "N4",
+   "N5",
+   10
+  ],
+  [
+   "S6",
+   "RS6",
+   6
+  ],
+  [
+   "S6",
+   "RM6",
+   9
+  ],
+  [
+   "N6",
+   "RM6",
+   9
+  ],
+  [
+   "S5",
+   "S6",
+   10
+  ],
+  [
+   "N5",
+   "N6",
+   10
+  ],
+  [
+   "S1",
+   "N1",
+   18
+  ],
+  [
+   "S6",
+   "N6",
+   18
+  ]
+ ],
+ "cables": [
+  {
+   "size_mm2": 2.5,
+   "r_ohm_km": 7.41,
+   "amp_a": 24,
+   "cost_usd_m": 2.0
+  },
+  {
+   "size_mm2": 4,
+   "r_ohm_km": 4.61,
+   "amp_a": 32,
+   "cost_usd_m": 2.8
+  },
+  {
+   "size_mm2": 6,
+   "r_ohm_km": 3.08,
+   "amp_a": 41,
+   "cost_usd_m": 3.9
+  },
+  {
+   "size_mm2": 10,
+   "r_ohm_km": 1.83,
+   "amp_a": 57,
+   "cost_usd_m": 6.0
+  },
+  {
+   "size_mm2": 16,
+   "r_ohm_km": 1.15,
+   "amp_a": 76,
+   "cost_usd_m": 9.0
+  },
+  {
+   "size_mm2": 25,
+   "r_ohm_km": 0.727,
+   "amp_a": 101,
+   "cost_usd_m": 13.5
+  },
+  {
+   "size_mm2": 35,
+   "r_ohm_km": 0.524,
+   "amp_a": 125,
+   "cost_usd_m": 18.5
+  },
+  {
+   "size_mm2": 50,
+   "r_ohm_km": 0.387,
+   "amp_a": 151,
+   "cost_usd_m": 26.0
+  },
+  {
+   "size_mm2": 70,
+   "r_ohm_km": 0.268,
+   "amp_a": 192,
+   "cost_usd_m": 36.0
+  }
+ ],
+ "rooms": {
+  "RS1": {
+   "name": "Office",
+   "kw": 3.0,
+   "category": "power"
+  },
+  "RM1": {
+   "name": "Lab",
+   "kw": 8.0,
+   "category": "power"
+  },
+  "RS2": {
+   "name": "Lighting zone",
+   "kw": 1.5,
+   "category": "lighting"
+  },
+  "RM2": {
+   "name": "Server room",
+   "kw": 12.0,
+   "category": "power"
+  },
+  "RS3": {
+   "name": "Office",
+   "kw": 3.0,
+   "category": "power"
+  },
+  "RM3": {
+   "name": "Lab",
+   "kw": 8.0,
+   "category": "power"
+  },
+  "RS4": {
+   "name": "Lighting zone",
+   "kw": 1.5,
+   "category": "lighting"
+  },
+  "RM4": {
+   "name": "Server room",
+   "kw": 12.0,
+   "category": "power"
+  },
+  "RS5": {
+   "name": "Office",
+   "kw": 3.0,
+   "category": "power"
+  },
+  "RM5": {
+   "name": "Lab",
+   "kw": 8.0,
+   "category": "power"
+  },
+  "RS6": {
+   "name": "Lighting zone",
+   "kw": 1.5,
+   "category": "lighting"
+  },
+  "RM6": {
+   "name": "Server room",
+   "kw": 12.0,
+   "category": "power"
+  }
+ }
+}

@@ -1,0 +1,54 @@
+import copy
+
+import pytest
+
+from agent_pipeline import agent
+from baselines.exact_milp import solve
+from bench.data import cases, floor, params
+from bench.physics import swamee_jain
+from bench.verify import verify
+
+
+def test_swamee_jain_matches_colebrook_and_guards_range():
+    assert swamee_jain(1e5, 1e-4) == pytest.approx(0.0185, abs=3e-4)  # Colebrook gives 0.01852
+    with pytest.raises(ValueError):
+        swamee_jain(2000, 1e-4)  # laminar
+
+
+@pytest.mark.parametrize("case", cases(), ids=lambda c: c["id"])
+def test_milp_optimum_passes_independent_verifier(case):
+    p = params(case["truth"])
+    r = solve(p)
+    v = verify(p, r["design"])
+    assert r["status"] == "Optimal" and v["errors"] == [] and v["cost_usd"] == pytest.approx(r["cost_usd"], abs=0.01)
+
+
+def test_rules_only_make_the_optimum_dearer():
+    z = {c["id"]: solve(params(c["truth"]))["cost_usd"] for c in cases()}
+    assert z["clash"] > z["base"] and z["strict"] > z["base"]
+
+
+def test_verifier_catches_undersized_and_banned_cable():
+    c = {x["id"]: x for x in cases()}["clash"]
+    p = params(c["truth"])
+    design = copy.deepcopy(solve(params(c["truth"] | {"banned_edges": []}))["design"])
+    for a in design["arcs"]:
+        a["size_mm2"] = 2.5
+    errors = " ".join(verify(p, design)["errors"])
+    assert "exceeds" in errors and "banned" in errors
+
+
+def test_agent_heals_a_missing_room():
+    case = cases()[0]
+    good = {"rooms": [{"id": k, **{f: v[f] for f in ("kw", "category")}} for k, v in floor()["rooms"].items()],
+            **case["truth"]}
+    bad = {**good, "rooms": good["rooms"][1:]}
+    seen = []
+
+    def fake_parse(_case, feedback):
+        seen.append(feedback)
+        return (bad if not feedback else good), 0.001
+
+    out = agent.run(case, parse=fake_parse)
+    assert out["iterations"] == 2 and "missing" in seen[1]
+    assert verify(params(case["truth"]), out["design"])["errors"] == []
