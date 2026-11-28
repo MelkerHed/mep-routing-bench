@@ -10,6 +10,7 @@ book:
   chapters:
     - index.qmd
     - 01-voltage-drop.qmd
+    - 02-formulation.qmd
 
 bibliography: references.bib
 

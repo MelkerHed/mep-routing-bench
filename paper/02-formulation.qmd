@@ -1,0 +1,195 @@
+# Routing and sizing as one mixed-integer program {#sec-formulation}
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, "..")
+from derivations import formulation as d
+from baselines.exact_milp import solve, CUTS
+from bench.data import cases, params
+```
+
+```{python}
+#| echo: false
+#| output: false
+solve(params(cases()[0]["truth"]))  # HiGHS prints its banner once per process; keep it out of the tables
+```
+
+## The decision
+
+We are given a floor as a graph of corridors. The task is to choose which corridor segments carry cable from the riser to every room, and which cable size goes on each segment. Two things make this hard. First, the routing is a Steiner problem: waypoints are optional, and only the rooms must be reached. Second, the sizing interacts with the routing through @eq-iec: a longer path needs a thicker, dearer cable to stay within the drop limit. Solving the two separately is the sequential approach that Endra's toolbar suggests. This chapter writes them as one model, proves that it is correct, and measures how strong its linear relaxation is.
+
+## Sets and data
+
+| Symbol | Meaning |
+|---|---|
+| $G = (N, E)$ | corridor graph, with riser $r \in N$ and rooms $K \subset N$ |
+| $A$ | directed arcs: both directions of each allowed edge, minus arcs into $r$ and arcs out of rooms |
+| $S$ | cable sizes allowed by the playbook (at least the minimum size) |
+| $L_a$ | length of arc $a$, m |
+| $c_s$ | cost of size $s$ per metre, cable plus installation |
+| $\bar I_s$ | current rating (ampacity) of size $s$, A |
+| $d_v$ | design current of room $v$ by @eq-current, $d_v = 0$ at waypoints; $D = \sum_v d_v$ |
+| $k_{as}$ | drop in % of $U_0$ per ampere on arc $a$ with size $s$, from @eq-iec with $I_B = 1$ |
+| $\Delta_v$ | drop limit of room $v$, % (3 for lighting, 5 for power) |
+| $M$ | $\max_v \Delta_v$ |
+
+: Data of the model. Every number is illustrative demo data. {#tbl-data}
+
+Banned edges and the minimum size are playbook rules. They enter only through $A$ and $S$, so a rule makes the feasible set smaller and can only raise the optimum. The test `test_rules_only_make_the_optimum_dearer` checks this.
+
+## Variables
+
+- $y_{as} \in \{0, 1\}$: a cable of size $s$ is laid on arc $a$.
+- $f_{as} \ge 0$: current in A carried on arc $a$ by size $s$.
+- $u_v \in [0, M]$: drop from the riser to node $v$ in % of $U_0$, with $u_r = 0$.
+
+Splitting the current by size is the key modelling choice. The drop on an arc is $k_{as} \cdot I$ only for the size actually chosen. With one current variable per arc, the drop would be $\sum_s k_{as}\, y_{as}\, I_a$, a product of a binary and a continuous variable. With one current per size, it is $\sum_s k_{as} f_{as}$, which is linear, because $f_{as}$ is forced to zero whenever $y_{as} = 0$.
+
+## The model (P)
+
+$$
+\min \sum_{a \in A} \sum_{s \in S} L_a\, c_s\, y_{as}
+$$ {#eq-obj}
+
+subject to
+
+$$
+\sum_{a \in \delta^-(v)} \sum_s f_{as} - \sum_{a \in \delta^+(v)} \sum_s f_{as} = d_v \qquad v \in N \setminus \{r\}
+$$ {#eq-flow}
+
+$$
+f_{as} \le \bar I_s\, y_{as} \qquad a \in A,\ s \in S
+$$ {#eq-amp}
+
+$$
+\sum_{a \in \delta^-(v)} \sum_s y_{as} \le 1 \qquad v \in N \setminus \{r\}
+$$ {#eq-indeg}
+
+$$
+u_j \ge u_i + \sum_s k_{as} f_{as} - M\Bigl(1 - \sum_s y_{as}\Bigr) \quad a = (i, j)
+$$ {#eq-drop}
+
+$$
+u_v \le \Delta_v \qquad v \in K
+$$ {#eq-limit}
+
+Here $\delta^-(v)$ and $\delta^+(v)$ are the arcs into and out of $v$. @eq-flow is Kirchhoff's current law at every node. @eq-amp is the ampacity rule and also the link between current and cable. @eq-indeg makes the network radial: no node is fed twice. @eq-drop accumulates the drop along the cable, as @eq-iec does in the verifier. @eq-limit is the IEC Table G.52.1 limit. The code is `baselines/exact_milp.py: solve`, solved by HiGHS [@huangfu2018].
+
+## Why the model is correct
+
+Two directions must hold. Every design that meets the rules is a solution of (P) with the same cost. Every optimal solution of (P) is a design that meets the rules. The first direction is direct: take the tree, put each room's current on its path from the riser, and set $u_v$ to the true drop. The second needs two propositions.
+
+::: {#prp-tree}
+## No circulating current
+
+In every feasible solution of (P), every directed cycle carries zero current.
+:::
+
+::: {.proof}
+Take a cycle $v_0 \to v_1 \to \dots \to v_{n-1} \to v_0$ where every arc is active ($\sum_s y = 1$). The big-M term in @eq-drop vanishes on each arc, so $u_{v_{i+1}} - u_{v_i} \ge \sum_s k_{as} f_{as}$. Summing around the cycle, the left side telescopes to zero:
+
+$$
+0 = \sum_{i=0}^{n-1} \bigl(u_{v_{i+1}} - u_{v_i}\bigr) \ge \sum_{a \in \text{cycle}} \sum_s k_{as} f_{as} \ge 0.
+$$
+
+Every $k_{as} > 0$, because every cable has resistance. So every $f_{as}$ on the cycle is zero.
+:::
+
+```{python}
+#| code-summary: "Machine check of the telescoping step"
+assert all(d.prop_1_cycle_telescopes(n) for n in range(2, 9))
+print("cycle sums telescope to 0 for n = 2..8")
+```
+
+This is the same mechanism as the Miller–Tucker–Zemlin subtour constraints for the travelling salesman problem [@mtz1960]: a node potential that must strictly increase along every arc cannot go round a loop. Here the potential is the physical voltage drop, so the radiality constraint comes from the physics at no extra cost. Radiality is usually imposed separately in distribution-network planning [@lavorato2012].
+
+By @prp-tree and @eq-flow, all current flows from the riser along simple paths, and by @eq-indeg each node has at most one parent. The cables that carry current therefore form an arborescence rooted at $r$ that reaches every room. A cable with zero current costs money and does nothing, so an optimal solution has none. Its drop variables satisfy $u_v \ge$ the true drop at $v$, and @eq-limit bounds them. So the true drop is within the limit. The independent verifier checks all of this for every optimum (`test_milp_optimum_passes_independent_verifier`).
+
+::: {#prp-bigm}
+## The big-M is valid and cannot be smaller
+
+For an arc that carries no cable, @eq-drop holds for every pair $u_i, u_j \in [0, M]$. No smaller constant has that property.
+:::
+
+::: {.proof}
+If $\sum_s y_{as} = 0$, then @eq-amp forces $f_{as} = 0$, and @eq-drop reads $u_j - u_i + M \ge 0$. Its smallest value over the box is at $u_i = M,\ u_j = 0$, where it equals $0$. So the constraint never cuts off a valid point. With $M - \delta$ for any $\delta > 0$, the same corner gives $-\delta < 0$, so a feasible design would be cut off.
+:::
+
+```{python}
+#| code-summary: "Machine check of @prp-bigm"
+assert d.prop_2_big_m_is_smallest_valid()
+print("M is valid, and M - delta fails at the corner (u_i, u_j) = (M, 0)")
+```
+
+The first scaffold used $M = 400$ V. The scaffold measured drops in volts then, with a limit of 5 % of 400 V = 20 V, so that $M$ was valid but 20 times larger than needed. A loose $M$ lets the LP relaxation turn off the drop constraint with a tiny fractional $y$, which is the weakness the next section measures.
+
+## How strong is the relaxation?
+
+A MILP solver works by solving the linear relaxation, in which $y_{as} \in [0, 1]$, and then branching. The relaxation gives a lower bound $Z_{LP} \le Z^*$. The **integrality gap** $(Z^* - Z_{LP}) / Z^*$ measures how much branching is left. A small gap means the formulation already describes the problem well [@wolsey1998, ch. 2]. Fixed-charge network design is known for weak relaxations: a fractional $y$ can pay a fraction of a cable's cost and still carry its full current [@magnanti1984].
+
+We add three inequalities. Each one is satisfied by every optimal design, so $Z^*$ is unchanged, but each one cuts off fractional points.
+
+::: {#prp-cap}
+## Current cap
+
+$f_{as} \le \min(\bar I_s, D)\, y_{as}$.
+:::
+
+::: {.proof}
+By @prp-tree, the current on any arc is the sum of the currents of the rooms beneath it, which is at most $D$.
+:::
+
+::: {#prp-room}
+## Every room has exactly one feeder
+
+$\sum_{a \in \delta^-(v)} \sum_s y_{as} = 1$ for $v \in K$.
+:::
+
+::: {.proof}
+A room has no outgoing arcs and $d_v > 0$, so by @eq-flow some inflow is positive. By @eq-amp that arc is active, and @eq-indeg caps the sum at one.
+:::
+
+::: {#prp-chain}
+## No cable leaves an unfed waypoint
+
+$\sum_s y_{bs} \le \sum_{a \in \delta^-(v)} \sum_s y_{as}$ for every waypoint $v$ and arc $b \in \delta^+(v)$.
+:::
+
+::: {.proof}
+If the outgoing cable carries current, then by @eq-flow at the waypoint ($d_v = 0$) the inflow is positive, so an incoming cable is active. If it carries none, the cable is unused and costs money, so no optimal design has it.
+:::
+
+@prp-chain holds for every *optimal* design but not for every feasible one, because it removes dominated designs with dead-end cable. That is allowed when we only want $Z^*$.
+
+The table below is computed when this document renders. Each case is solved as a MILP with and without the inequalities, and as an LP with none of them, each one alone, and all three.
+
+```{python}
+#| code-summary: "LP bound, integrality gap and effect of each inequality"
+import pandas as pd
+rows = []
+for c in cases():
+    p = params(c["truth"])
+    z = solve(p)["cost_usd"]
+    assert abs(z - solve(p, cuts=frozenset())["cost_usd"]) < 0.01  # the cuts leave Z* unchanged
+    row = {"case": c["id"], "Z* ($)": z}
+    for name, cuts in [("no cuts", frozenset()), ("cap", {"cap"}), ("room", {"room"}),
+                       ("chain", {"chain"}), ("all three", CUTS)]:
+        lp = solve(p, relax=True, cuts=frozenset(cuts))["cost_usd"]
+        row[f"gap {name}"] = f"{100 * (z - lp) / z:.1f} %"
+    rows.append(row)
+pd.DataFrame(rows).set_index("case")
+```
+
+The inequalities together cut the gap from about half of $Z^*$ to under a tenth in the base and strict cases. The clash case keeps a larger gap: with segment S3–S4 banned, the relaxation can feed the far rooms partly from each corridor, which no radial design can do. The single columns show that @prp-room does almost all the work on its own. Without it, the relaxation can feed a room with $y = 0.1$ on its only cable and still pass the full current, so it pays a tenth of that cable. The cap and chain inequalities add only a little on top.
+
+## What this means for the benchmark
+
+1. $Z^*$ is a proven optimum, not just the best design found. HiGHS closes the gap to zero, and the verifier checks the design independently. This is what makes the cost deltas of the LLM methods meaningful.
+2. The gap is a property of the *formulation*, not of the floor. Endra's Circuit Optimize takes about one second for a whole building. A weak formulation scaled up to 8 storeys would branch much more, so the strength measured here is what decides whether an exact method scales.
+
+## Open questions for the next session
+
+1. **Multi-commodity flow.** Give every room its own flow, $f^v_{as} \le y_{as}$. Its relaxation is known to be much stronger [@magnanti1984], at the cost of $|K|$ times more variables. Measure both the gap and the solve time.
+2. **The clash gap.** Find the inequality that removes the "fed from both corridors" fractional point, for example a cut-set inequality for every set of nodes that separates the riser from a room.
+3. **Scaling.** Generate floors with 10, 50 and 200 rooms and plot solve time against size for each formulation. This is the experiment that tells us whether a C++ kernel is needed.

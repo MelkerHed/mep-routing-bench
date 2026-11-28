@@ -57,3 +57,15 @@ def test_agent_heals_a_missing_room():
 def test_paper_derivations_hold():
     from derivations import voltage_drop as d
     assert d.eq_1_3_phasor_split() and d.eq_1_5_holds() and d.eq_1_2_line_vs_phase_percent()
+
+
+def test_cuts_keep_the_optimum_and_raise_the_lp_bound():
+    for c in cases():
+        p = params(c["truth"])
+        assert solve(p)["cost_usd"] == pytest.approx(solve(p, cuts=frozenset())["cost_usd"], abs=0.01)
+        assert solve(p, relax=True)["cost_usd"] > solve(p, relax=True, cuts=frozenset())["cost_usd"]
+
+
+def test_formulation_derivations_hold():
+    from derivations import formulation as d
+    assert d.prop_1_cycle_telescopes() and d.prop_2_big_m_is_smallest_valid()

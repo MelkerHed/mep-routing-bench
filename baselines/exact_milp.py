@@ -11,6 +11,9 @@ Drop: u[j] >= u[i] + sum_s k[a,s] f[a,s] - M (1 - sum_s y[a,s]);  u[room] <= lim
   M = the largest drop limit: an inactive arc has f = 0, and u[i] <= M, so the constraint cannot bind (tight big-M).
 Splitting current by size keeps the drop linear in f, so there is no bilinear size*current term.
 Objective: min sum L (cost_s + install) y[a,s].
+Valid inequalities (paper/02-formulation.qmd, Propositions 3-5): f <= min(amp_s, total demand) y ("cap"),
+exactly one cable into each room ("room"), and a cable leaves a waypoint only if one enters it ("chain").
+They leave Z* unchanged and lift the LP bound from about 50 % below Z* to about 8 % below.
 """
 import math
 import time
@@ -20,7 +23,11 @@ import highspy
 from bench.physics import current_a, vdrop_pct
 
 
-def solve(p: dict) -> dict:
+CUTS = frozenset({"cap", "room", "chain"})
+
+
+def solve(p: dict, relax: bool = False, cuts: frozenset = CUTS) -> dict:
+    """relax=True solves the LP relaxation. cuts picks the valid inequalities of paper/02-formulation.qmd."""
     banned = {frozenset(e) for e in p["banned_edges"]}
     rooms = p["rooms"]
     sizes = [c for c in p["cables"] if c["size_mm2"] >= p["min_size_mm2"]]
@@ -28,6 +35,7 @@ def solve(p: dict) -> dict:
             if v != p["riser"] and u not in rooms]
     demand = {n: current_a(rooms[n]["kw"], p["voltage_v"], p["power_factor"]) if n in rooms else 0.0 for n in p["nodes"]}
     big_m = max(p["vdrop_pct"].values())
+    total = sum(demand.values())
     u0 = p["voltage_v"] / math.sqrt(3)
 
     h = highspy.Highs()
@@ -36,9 +44,11 @@ def solve(p: dict) -> dict:
     for u, v, L in arcs:
         for c in sizes:
             k = (u, v, c["size_mm2"])
-            y[k] = h.addBinary(obj=L * (c["cost_usd_m"] + p["install_usd_m"]))
-            f[k] = h.addVariable(lb=0, ub=c["amp_a"])
-            h.addConstr(f[k] <= c["amp_a"] * y[k])
+            cost = L * (c["cost_usd_m"] + p["install_usd_m"])
+            y[k] = h.addVariable(lb=0, ub=1, obj=cost) if relax else h.addBinary(obj=cost)
+            cap = min(c["amp_a"], total) if "cap" in cuts else c["amp_a"]
+            f[k] = h.addVariable(lb=0, ub=cap)
+            h.addConstr(f[k] <= cap * y[k])
     u_var = {n: h.addVariable(lb=0, ub=0 if n == p["riser"] else big_m) for n in p["nodes"]}
 
     for n in p["nodes"]:
@@ -48,7 +58,11 @@ def solve(p: dict) -> dict:
         outflow = [k for k in f if k[0] == n]
         h.addConstr(sum(f[k] for k in inflow) - sum(f[k] for k in outflow) == demand[n])
         if inflow:
-            h.addConstr(sum(y[k] for k in inflow) <= 1)
+            y_in = sum(y[k] for k in inflow)
+            h.addConstr(y_in == 1 if "room" in cuts and n in rooms else y_in <= 1)
+            if "chain" in cuts:  # a cable may leave a waypoint only if one enters it
+                for k in outflow:
+                    h.addConstr(y[k] <= y_in)
         if n in rooms:
             h.addConstr(u_var[n] <= p["vdrop_pct"][rooms[n]["category"]])
     cab = {c["size_mm2"]: c for c in sizes}
@@ -63,6 +77,9 @@ def solve(p: dict) -> dict:
     status = h.modelStatusToString(h.getModelStatus())
     if status != "Optimal":
         return {"status": status, "design": None, "cost_usd": None, "solver_seconds": seconds}
+    if relax:
+        return {"status": status, "design": None, "cost_usd": round(h.getInfo().objective_function_value, 2),
+                "solver_seconds": seconds}
     vals = {k: h.val(v) for k, v in y.items()}
     design = {"arcs": [{"from": k[0], "to": k[1], "size_mm2": k[2]} for k, v in vals.items() if v > 0.5]}
     return {"status": status, "design": design, "cost_usd": round(h.getInfo().objective_function_value, 2),
