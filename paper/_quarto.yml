@@ -20,7 +20,7 @@ execute:
 format:
   html:
     theme: cosmo
-    html-math-method: katex
+    html-math-method: mathjax
   pdf:
     documentclass: scrreprt
     papersize: a4

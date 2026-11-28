@@ -49,32 +49,18 @@ Splitting the current by size is the key modelling choice. The drop on an arc is
 ## The model (P)
 
 $$
-\min \sum_{a \in A} \sum_{s \in S} L_a\, c_s\, y_{as}
-$$ {#eq-obj}
-
-subject to
-
+\begin{align}
+\min \quad & \sum_{a \in A} \sum_{s \in S} L_a\, c_s\, y_{as} & & \tag{2.1}\\[6pt]
+\text{s.t.} \quad & \sum_{a \in \delta^-(v)} \sum_s f_{as} - \sum_{a \in \delta^+(v)} \sum_s f_{as} = d_v & & v \in N \setminus \{r\} \tag{2.2}\\
+& f_{as} \le \bar I_s\, y_{as} & & a \in A,\ s \in S \tag{2.3}\\
+& \sum_{a \in \delta^-(v)} \sum_s y_{as} \le 1 & & v \in N \setminus \{r\} \tag{2.4}\\
+& u_j \ge u_i + \sum_s k_{as} f_{as} - M\Bigl(1 - \sum_s y_{as}\Bigr) & & a = (i, j) \in A \tag{2.5}\\
+& u_v \le \Delta_v & & v \in K \tag{2.6}\\
+& y_{as} \in \{0,1\},\quad f_{as} \ge 0,\quad 0 \le u_v \le M,\quad u_r = 0 & & \tag{2.7}
+\end{align}
 $$
-\sum_{a \in \delta^-(v)} \sum_s f_{as} - \sum_{a \in \delta^+(v)} \sum_s f_{as} = d_v \qquad v \in N \setminus \{r\}
-$$ {#eq-flow}
 
-$$
-f_{as} \le \bar I_s\, y_{as} \qquad a \in A,\ s \in S
-$$ {#eq-amp}
-
-$$
-\sum_{a \in \delta^-(v)} \sum_s y_{as} \le 1 \qquad v \in N \setminus \{r\}
-$$ {#eq-indeg}
-
-$$
-u_j \ge u_i + \sum_s k_{as} f_{as} - M\Bigl(1 - \sum_s y_{as}\Bigr) \quad a = (i, j)
-$$ {#eq-drop}
-
-$$
-u_v \le \Delta_v \qquad v \in K
-$$ {#eq-limit}
-
-Here $\delta^-(v)$ and $\delta^+(v)$ are the arcs into and out of $v$. @eq-flow is Kirchhoff's current law at every node. @eq-amp is the ampacity rule and also the link between current and cable. @eq-indeg makes the network radial: no node is fed twice. @eq-drop accumulates the drop along the cable, as @eq-iec does in the verifier. @eq-limit is the IEC Table G.52.1 limit. The code is `baselines/exact_milp.py: solve`, solved by HiGHS [@huangfu2018].
+Here $\delta^-(v)$ and $\delta^+(v)$ are the arcs into and out of $v$. Eq. (2.2) is Kirchhoff's current law at every node. Eq. (2.3) is the ampacity rule and also the link between current and cable. Eq. (2.4) makes the network radial: no node is fed twice. Eq. (2.5) accumulates the drop along the cable, as @eq-iec does in the verifier. Eq. (2.6) is the IEC Table G.52.1 limit. The code is `baselines/exact_milp.py: solve`, solved by HiGHS [@huangfu2018].
 
 ## Why the model is correct
 
@@ -87,7 +73,7 @@ In every feasible solution of (P), every directed cycle carries zero current.
 :::
 
 ::: {.proof}
-Take a cycle $v_0 \to v_1 \to \dots \to v_{n-1} \to v_0$ where every arc is active ($\sum_s y = 1$). The big-M term in @eq-drop vanishes on each arc, so $u_{v_{i+1}} - u_{v_i} \ge \sum_s k_{as} f_{as}$. Summing around the cycle, the left side telescopes to zero:
+Take a cycle $v_0 \to v_1 \to \dots \to v_{n-1} \to v_0$ where every arc is active ($\sum_s y = 1$). The big-M term in eq. (2.5) vanishes on each arc, so $u_{v_{i+1}} - u_{v_i} \ge \sum_s k_{as} f_{as}$. Summing around the cycle, the left side telescopes to zero:
 
 $$
 0 = \sum_{i=0}^{n-1} \bigl(u_{v_{i+1}} - u_{v_i}\bigr) \ge \sum_{a \in \text{cycle}} \sum_s k_{as} f_{as} \ge 0.
@@ -104,16 +90,16 @@ print("cycle sums telescope to 0 for n = 2..8")
 
 This is the same mechanism as the Miller–Tucker–Zemlin subtour constraints for the travelling salesman problem [@mtz1960]: a node potential that must strictly increase along every arc cannot go round a loop. Here the potential is the physical voltage drop, so the radiality constraint comes from the physics at no extra cost. Radiality is usually imposed separately in distribution-network planning [@lavorato2012].
 
-By @prp-tree and @eq-flow, all current flows from the riser along simple paths, and by @eq-indeg each node has at most one parent. The cables that carry current therefore form an arborescence rooted at $r$ that reaches every room. A cable with zero current costs money and does nothing, so an optimal solution has none. Its drop variables satisfy $u_v \ge$ the true drop at $v$, and @eq-limit bounds them. So the true drop is within the limit. The independent verifier checks all of this for every optimum (`test_milp_optimum_passes_independent_verifier`).
+By @prp-tree and eq. (2.2), all current flows from the riser along simple paths, and by eq. (2.4) each node has at most one parent. The cables that carry current therefore form an arborescence rooted at $r$ that reaches every room. A cable with zero current costs money and does nothing, so an optimal solution has none. Its drop variables satisfy $u_v \ge$ the true drop at $v$, and eq. (2.6) bounds them. So the true drop is within the limit. The independent verifier checks all of this for every optimum (`test_milp_optimum_passes_independent_verifier`).
 
 ::: {#prp-bigm}
 ## The big-M is valid and cannot be smaller
 
-For an arc that carries no cable, @eq-drop holds for every pair $u_i, u_j \in [0, M]$. No smaller constant has that property.
+For an arc that carries no cable, eq. (2.5) holds for every pair $u_i, u_j \in [0, M]$. No smaller constant has that property.
 :::
 
 ::: {.proof}
-If $\sum_s y_{as} = 0$, then @eq-amp forces $f_{as} = 0$, and @eq-drop reads $u_j - u_i + M \ge 0$. Its smallest value over the box is at $u_i = M,\ u_j = 0$, where it equals $0$. So the constraint never cuts off a valid point. With $M - \delta$ for any $\delta > 0$, the same corner gives $-\delta < 0$, so a feasible design would be cut off.
+If $\sum_s y_{as} = 0$, then eq. (2.3) forces $f_{as} = 0$, and eq. (2.5) reads $u_j - u_i + M \ge 0$. Its smallest value over the box is at $u_i = M,\ u_j = 0$, where it equals $0$. So the constraint never cuts off a valid point. With $M - \delta$ for any $\delta > 0$, the same corner gives $-\delta < 0$, so a feasible design would be cut off.
 :::
 
 ```{python}
@@ -147,7 +133,7 @@ $\sum_{a \in \delta^-(v)} \sum_s y_{as} = 1$ for $v \in K$.
 :::
 
 ::: {.proof}
-A room has no outgoing arcs and $d_v > 0$, so by @eq-flow some inflow is positive. By @eq-amp that arc is active, and @eq-indeg caps the sum at one.
+A room has no outgoing arcs and $d_v > 0$, so by eq. (2.2) some inflow is positive. By eq. (2.3) that arc is active, and eq. (2.4) caps the sum at one.
 :::
 
 ::: {#prp-chain}
@@ -157,7 +143,7 @@ $\sum_s y_{bs} \le \sum_{a \in \delta^-(v)} \sum_s y_{as}$ for every waypoint $v
 :::
 
 ::: {.proof}
-If the outgoing cable carries current, then by @eq-flow at the waypoint ($d_v = 0$) the inflow is positive, so an incoming cable is active. If it carries none, the cable is unused and costs money, so no optimal design has it.
+If the outgoing cable carries current, then by eq. (2.2) at the waypoint ($d_v = 0$) the inflow is positive, so an incoming cable is active. If it carries none, the cable is unused and costs money, so no optimal design has it.
 :::
 
 @prp-chain holds for every *optimal* design but not for every feasible one, because it removes dominated designs with dead-end cable. That is allowed when we only want $Z^*$.
