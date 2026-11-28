@@ -3,10 +3,12 @@
 For every directed arc a=(i,j) and cable size s:
   y[a,s] binary   cable of size s laid on a
   f[a,s] >= 0     current (A) carried on a by size s,  f[a,s] <= amp_s * y[a,s]
-  u[v]   >= 0     voltage drop (V) from the riser to node v
+  u[v]   >= 0     voltage drop (% of U0) from the riser to node v
 Flow conservation: inflow - outflow = room current (0 at waypoints); riser supplies everything.
 Radial: at most one incoming cable per node, none into the riser, none out of rooms.
-Drop: u[j] >= u[i] + sum_s sqrt(3) r_s L f[a,s] / 1000 - M (1 - sum_s y[a,s]);  u[room] <= limit.
+Drop: u[j] >= u[i] + sum_s k[a,s] f[a,s] - M (1 - sum_s y[a,s]);  u[room] <= limit.
+  k[a,s] = % drop per ampere on arc a with size s (IEC 60364-5-52 G.52, see bench/physics.vdrop_pct).
+  M = the largest drop limit: an inactive arc has f = 0, and u[i] <= M, so the constraint cannot bind (tight big-M).
 Splitting current by size keeps the drop linear in f, so there is no bilinear size*current term.
 Objective: min sum L (cost_s + install) y[a,s].
 """
@@ -15,7 +17,7 @@ import time
 
 import highspy
 
-from bench.physics import current_a
+from bench.physics import current_a, vdrop_pct
 
 
 def solve(p: dict) -> dict:
@@ -25,7 +27,8 @@ def solve(p: dict) -> dict:
     arcs = [(u, v, L) for a, b, L in p["edges"] if frozenset((a, b)) not in banned for u, v in ((a, b), (b, a))
             if v != p["riser"] and u not in rooms]
     demand = {n: current_a(rooms[n]["kw"], p["voltage_v"], p["power_factor"]) if n in rooms else 0.0 for n in p["nodes"]}
-    big_m = p["voltage_v"]
+    big_m = max(p["vdrop_pct"].values())
+    u0 = p["voltage_v"] / math.sqrt(3)
 
     h = highspy.Highs()
     h.setOptionValue("output_flag", False)
@@ -47,11 +50,11 @@ def solve(p: dict) -> dict:
         if inflow:
             h.addConstr(sum(y[k] for k in inflow) <= 1)
         if n in rooms:
-            h.addConstr(u_var[n] <= p["vdrop_pct"][rooms[n]["category"]] / 100 * p["voltage_v"])
+            h.addConstr(u_var[n] <= p["vdrop_pct"][rooms[n]["category"]])
     cab = {c["size_mm2"]: c for c in sizes}
     for a, b, L in arcs:
         ks = [(a, b, c["size_mm2"]) for c in sizes]
-        drop = sum(math.sqrt(3) * cab[k[2]]["r_ohm_km"] * L / 1000 * f[k] for k in ks)
+        drop = sum(vdrop_pct(1.0, cab[k[2]]["r_ohm_km"], L, p["power_factor"], u0) * f[k] for k in ks)
         h.addConstr(u_var[b] - u_var[a] - drop + big_m * (1 - sum(y[k] for k in ks)) >= 0)
 
     t0 = time.perf_counter()

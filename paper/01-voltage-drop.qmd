@@ -1,0 +1,140 @@
+# Voltage drop in a three-phase feeder {#sec-vdrop}
+
+```{python}
+#| echo: false
+import sys, math
+sys.path.insert(0, "..")
+from derivations import voltage_drop as d
+```
+
+## Why it matters
+
+Every cable has resistance, so the voltage at the load is lower than at the source. Equipment is rated for a narrow band around its nominal voltage. Standards therefore cap the drop from the origin of the installation to any load. IEC 60364-5-52, Table G.52.1, recommends 3 % for lighting and 5 % for other uses when the installation is fed from a public low-voltage network [@etoolsbox_g521; @iec60364_5_52]. The US NEC gives the same 3 % / 5 % only as a non-binding informational note. In our optimization model this limit is the constraint that couples *routing* (length) to *sizing* (cross-section): a longer route needs a thicker, dearer cable.
+
+## Design current
+
+A balanced three-phase load of active power $P$ at line-to-line voltage $U$ and power factor $\cos\varphi$ draws the line current
+
+$$
+I_B = \frac{P}{\sqrt{3}\,U\cos\varphi}.
+$$ {#eq-current}
+
+This follows from $P = 3\,U_0 I_B \cos\varphi$ per phase, with phase voltage $U_0 = U/\sqrt3$. For our 400 V network, $U_0 \approx 230.9$ V. A drop can be stated against either voltage, and the percentage is the same:
+
+$$
+\frac{\sqrt3\,u}{U} = \frac{\sqrt3\,u}{\sqrt3\,U_0} = \frac{u}{U_0}.
+$$ {#eq-basis}
+
+```{python}
+#| code-summary: "Machine check of @eq-basis"
+assert d.eq_1_2_line_vs_phase_percent()
+print("eq. basis: verified")
+```
+
+## The exact phasor relation
+
+Model one phase of the feeder as a series impedance $Z = R + jX$, where $R$ is the conductor resistance and $X$ its reactance over the length $L$. Take the receiving-end voltage $U_r$ as the reference phasor (real), and let the current lag it by $\varphi$: $\underline{I} = I e^{-j\varphi}$. Kirchhoff's voltage law gives the sending-end voltage:
+
+$$
+\underline{U_s} = U_r + I e^{-j\varphi}(R + jX)
+= \underbrace{U_r + I(R\cos\varphi + X\sin\varphi)}_{\text{real}} \; + \; j\,\underbrace{I(X\cos\varphi - R\sin\varphi)}_{\text{imaginary}}.
+$$ {#eq-phasor}
+
+```{python}
+#| code-summary: "Machine check of @eq-phasor"
+assert d.eq_1_3_phasor_split()
+print("eq. phasor: real and imaginary parts verified")
+```
+
+Write $p = I(R\cos\varphi + X\sin\varphi)$ and $q = I(X\cos\varphi - R\sin\varphi)$. The drop that a voltmeter would measure is the difference in magnitudes:
+
+$$
+\Delta U = |\underline{U_s}| - U_r = \sqrt{(U_r + p)^2 + q^2} \; - \; U_r.
+$$ {#eq-exact}
+
+## The engineering approximation, and its error
+
+The drop is small next to $U_r$. Scale the current by a small parameter $\epsilon$ and expand @eq-exact in powers of $\epsilon$:
+
+$$
+\Delta U = p + \frac{q^2}{2U_r} + O(\epsilon^3).
+$$ {#eq-series}
+
+```{python}
+#| code-summary: "Machine check of @eq-series (SymPy series expansion)"
+import sympy as sp
+from IPython.display import Math, display
+display(Math(r"\text{SymPy:}\quad \Delta U \approx " + sp.latex(d.eq_1_5_series())))
+assert d.eq_1_5_holds()
+print("eq. series: verified")
+```
+
+Keeping only the first-order term gives the formula used in practice, $\Delta U \approx I(R\cos\varphi + X\sin\varphi)$. Geometrically, it is the projection of the drop phasor $\underline{I}Z$ onto $U_r$. The neglected term is the quadrature part, $q^2 / 2U_r$, so the relative error is about $q^2 / (2 U_r p)$. It grows when $X/R$ is large and $\cos\varphi$ is low, which is the case for long, heavy feeders feeding motors. For our building cables, it is far below 1 %. The worked example below checks this.
+
+## The IEC form
+
+IEC 60364-5-52, Annex G, states the same first-order result per conductor [@eig_voltage_drop]:
+
+$$
+u = b\left(\rho_1 \frac{L}{S}\cos\varphi + \lambda L \sin\varphi\right) I_B,
+\qquad
+\Delta u\,[\%] = 100\,\frac{u}{U_0},
+$$ {#eq-iec}
+
+| Symbol | Meaning |
+|---|---|
+| $b = 1$ | three-phase circuits ($b = 2$ for single-phase, where the current flows out and back) |
+| $\rho_1 = 1.25\,\rho_{20}$ | resistivity at normal operating temperature |
+| $\lambda = 0.08$ mΩ/m | reactance per unit length, used when it is not known |
+| $S$ | conductor cross-section, mm² |
+
+Matching terms: $R = \rho_1 L/S$ and $X = \lambda L$. So @eq-iec is the first term of @eq-series per phase, and by @eq-basis the percentage is the same whether we divide the phase drop by $U_0$ or the line drop by $U$. In the code we use the IEC 60228 tabulated resistance $r_{20}$ (Ω/km) in place of $\rho_{20}/S$ [@iec60228]. That is `bench/physics.py: vdrop_pct`.
+
+### What temperature does 1.25 mean?
+
+Copper resistance rises linearly with temperature, $R_\theta = R_{20}\,[1 + \alpha_{20}(\theta - 20)]$, with $\alpha_{20} = 0.00393\,\text{K}^{-1}$. Setting $R_\theta / R_{20} = 1.25$:
+
+$$
+\theta = 20 + \frac{0.25}{0.00393} \approx 83.6\ ^\circ\text{C}.
+$$ {#eq-hot}
+
+That lies between the maximum operating temperatures of PVC (70 °C) and XLPE (90 °C) insulation. The 1.25 is therefore a conservative middle value, not a property of any one cable. Endra's demo shows "Cu PVC 90 °C" and a conductor operating temperature in its sizing panel, so they compute $\theta$ per cable. That is a refinement for a later chapter.
+
+```{python}
+#| code-summary: "Check @eq-hot"
+print(f"theta = {20 + 0.25 / 0.00393:.1f} °C")
+```
+
+## Worked example and the two errors this chapter found
+
+The server room in our test floor draws 12 kW at $\cos\varphi = 0.9$ and 400 V:
+
+```{python}
+#| code-summary: "Numbers from the code, not retyped"
+from bench.physics import current_a, vdrop_pct
+I_b = current_a(12, 400, 0.9)
+u0 = 400 / math.sqrt(3)
+print(f"I_B = {I_b:.2f} A")
+pct = vdrop_pct(I_b, r20_ohm_km=3.08, length_m=50, cos_phi=0.9, u0_v=u0)
+print(f"6 mm² Cu, 50 m: Δu = {pct:.3f} %")
+
+R = 1.25 * 3.08e-3 * 50; X = 0.08e-3 * 50; phi = math.acos(0.9)
+p = I_b * (R * math.cos(phi) + X * math.sin(phi)); q = I_b * (X * math.cos(phi) - R * math.sin(phi))
+exact = math.hypot(u0 + p, q) - u0
+print(f"first-order {p:.4f} V vs exact {exact:.4f} V: approximation error {100 * (exact - p) / exact:.3f} %")
+```
+
+The first scaffold computed $\sqrt3\,I\,R_{20}L / U$. Compared with @eq-iec, it was missing $\cos\varphi$ (overstating the drop by $1/0.9$) and used the cold resistance (understating it by $1/1.25$). The net effect is:
+
+```{python}
+ratio = (math.sqrt(3) / 400) / (1.25 * 0.9 / (400 / math.sqrt(3)))
+print(f"old / IEC = {ratio:.4f}  → the scaffold understated every drop by {100 * (1 - ratio):.1f} %")
+```
+
+When we fixed the formula, the independent verifier also caught a unit bug in the solver: room limits were still being compared in volts. The optimum for the clash case moved from \$2,658 to \$2,748 once the limit was correct. Without the separate verifier, the solver would have reported a cheaper design that breaks the code.
+
+## Open questions for the next session
+
+1. Find and read IEC 60364-5-52 Annex G first-hand. Confirm $\lambda = 0.08$ mΩ/m and the 1.25 factor.
+2. Derating: the cable's current rating $I_z$ must be reduced for ambient temperature and for cables grouped together (IEC 60364-5-52 Tables B.52.14 to B.52.17). This changes the ampacity constraint in the optimization model.
+3. Where should the drop be measured from? Table G.52.1 counts from the origin of the installation, but our model starts at the riser. The transformer and main feeder use up part of the budget.

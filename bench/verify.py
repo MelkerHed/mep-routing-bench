@@ -1,7 +1,9 @@
 """Independent post-solve check. Shares only physics.py with the solver, so a solver bug shows up here."""
 import networkx as nx
 
-from bench.physics import current_a, vdrop_v
+import math
+
+from bench.physics import current_a, vdrop_pct
 
 
 def verify(p: dict, design: dict) -> dict:
@@ -53,15 +55,16 @@ def verify(p: dict, design: dict) -> dict:
     for n in reversed(list(nx.topological_sort(t))):
         for child in t.successors(n):
             amps[n] += amps[child]
+    u0 = p["voltage_v"] / math.sqrt(3)
     drop = {riser: 0.0}
     worst = 0.0
     for u, v in nx.bfs_edges(t, riser):
         e = t.edges[u, v]
         if amps[v] > e["cable"]["amp_a"]:
             errors.append(f"{u}->{v}: {amps[v]:.1f} A exceeds {e['cable']['amp_a']} A for {e['cable']['size_mm2']} mm2")
-        drop[v] = drop[u] + vdrop_v(amps[v], e["cable"]["r_ohm_km"], e["length"])
+        drop[v] = drop[u] + vdrop_pct(amps[v], e["cable"]["r_ohm_km"], e["length"], p["power_factor"], u0)
         if v in rooms:
-            pct = 100 * drop[v] / p["voltage_v"]
+            pct = drop[v]
             worst = max(worst, pct)
             limit = p["vdrop_pct"][rooms[v]["category"]]
             if pct > limit + 1e-9:

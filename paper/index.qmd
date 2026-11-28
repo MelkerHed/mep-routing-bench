@@ -1,0 +1,7 @@
+# Preface {.unnumbered}
+
+This document is the thesis behind the `mep-routing-bench` code. Every equation the code uses is stated here and given a primary source. Every derivation step that algebra can check is checked by SymPy in `derivations/`, and that check runs inside this document when it is rendered. The code then cites the equation number, for example `bench/physics.py: vdrop_pct, eq. (1.6)`.
+
+The order follows the stages of a building's electrical design: physics first, then each optimization problem.
+
+**Status of sources.** Some IEC standards are paywalled. Where we have only read a standard through a secondary source, the reference says so. Closing that gap is part of the work.

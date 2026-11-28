@@ -1,0 +1,25 @@
+project:
+  type: book
+  output-dir: _build
+
+book:
+  title: "Optimal electrical design for buildings"
+  subtitle: "Proven models, checked physics, and an AI agent that writes the rules"
+  author: "Melker Hedlund"
+  date: today
+  chapters:
+    - index.qmd
+    - 01-voltage-drop.qmd
+
+bibliography: references.bib
+
+execute:
+  echo: true
+
+format:
+  html:
+    theme: cosmo
+    html-math-method: katex
+  pdf:
+    documentclass: scrreprt
+    papersize: a4

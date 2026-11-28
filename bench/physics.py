@@ -9,9 +9,16 @@ def current_a(kw: float, voltage_v: float, pf: float) -> float:
     return kw * 1000 / (math.sqrt(3) * voltage_v * pf)
 
 
-def vdrop_v(current: float, r_ohm_km: float, length_m: float) -> float:
-    """3-phase line-to-line drop, resistive part only: dV = sqrt(3) I R L. Reactance ignored (small below ~50 mm2)."""
-    return math.sqrt(3) * current * r_ohm_km * length_m / 1000
+# IEC 60364-5-52 Annex G (G.52): u = b (rho1 L/S cos phi + lambda L sin phi) I_B, rho1 = 1.25 rho20, lambda = 0.08 mOhm/m.
+HOT_FACTOR = 1.25
+LAMBDA_OHM_M = 0.08e-3
+
+
+def vdrop_pct(current: float, r20_ohm_km: float, length_m: float, cos_phi: float, u0_v: float) -> float:
+    """Eq. (1.6) in paper/01-voltage-drop.qmd. Three-phase (b = 1), as a percentage of the phase voltage U0."""
+    sin_phi = math.sqrt(1 - cos_phi**2)
+    u = current * (HOT_FACTOR * r20_ohm_km / 1000 * length_m * cos_phi + LAMBDA_OHM_M * length_m * sin_phi)
+    return 100 * u / u0_v
 
 
 def swamee_jain(re: float, rel_roughness: float) -> float:

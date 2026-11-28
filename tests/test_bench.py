@@ -52,3 +52,8 @@ def test_agent_heals_a_missing_room():
     out = agent.run(case, parse=fake_parse)
     assert out["iterations"] == 2 and "missing" in seen[1]
     assert verify(params(case["truth"]), out["design"])["errors"] == []
+
+
+def test_paper_derivations_hold():
+    from derivations import voltage_drop as d
+    assert d.eq_1_3_phasor_split() and d.eq_1_5_holds() and d.eq_1_2_line_vs_phase_percent()
