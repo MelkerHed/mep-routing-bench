@@ -1,12 +1,12 @@
 import { ActivityIcon, Grid3x3Icon, MaximizeIcon, MinusIcon, PlusIcon, TagIcon } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Door, Floor, Pt, Row, Solved, Space } from './api'
 import { cableColor, edgeKey, feedPath, headroom, nearRating, scaleOf, strokeFor, type ColorBy } from './cables'
 import { Button } from '@/components/ui/button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
-export type Selection = { kind: 'load' | 'arc' | 'edge'; id: string } | null
+export type Selection = { kind: 'load' | 'arc' | 'edge' | 'space'; id: string } | null
 
 type Props = {
   floor: Floor
@@ -73,6 +73,26 @@ export function Plan({ floor, solution, colorBy, banned, selected, onSelect, onT
   const [view, setView] = useState({ cx: w / 2, cy: d / 2, k: 0 }) // centre in sheet metres, k = pixels per metre
   const [layers, setLayers] = useState(['grid', 'tags', 'flow'])
   const [hover, setHover] = useState<string | null>(null)
+  const [over, setOver] = useState<string | null>(null) // the room under the pointer
+  const tip = useRef<HTMLDivElement>(null), pointer = useRef({ x: 0, y: 0 })
+  /** Keeps the room card beside the pointer, inside the sheet. Written to the element directly: no render per mouse move. */
+  const placeTip = useCallback((e?: { clientX: number; clientY: number }) => {
+    const box = host.current, el = tip.current
+    if (e && box) { const r = box.getBoundingClientRect(); pointer.current = { x: e.clientX - r.left, y: e.clientY - r.top } }
+    if (!box || !el) return
+    const { x, y } = pointer.current, tw = el.offsetWidth, th = el.offsetHeight
+    el.style.left = `${Math.max(8, Math.min(box.clientWidth - tw - 8, x + 14))}px`
+    el.style.top = `${y + 18 + th > box.clientHeight ? y - th - 10 : y + 18}px`
+  }, [])
+  useLayoutEffect(() => placeTip(), [over, placeTip])
+  // What the last change of design dropped: those runs fade out in red while the new ones draw in, so a re-route reads as one.
+  const [shown, setShown] = useState(solution)
+  const [gone, setGone] = useState<{ rev: number; runs: { k: string; size: number }[] }>({ rev: 0, runs: [] })
+  if (solution !== shown) {
+    const now = new Set(solution?.rows.map(r => edgeKey(r.from, r.to)))
+    const runs = shown && solution ? shown.rows.map(r => ({ k: edgeKey(r.from, r.to), size: r.size_mm2 })).filter(r => !now.has(r.k)) : []
+    setShown(solution); setGone(g => ({ rev: g.rev + 1, runs }))
+  }
   const drag = useRef<{ x: number; y: number; cx: number; cy: number } | null>(null)
   const moved = useRef(false) // a pan that ends over a cable must not select it
   const measured = useRef({ w: 0, h: 0 }) // the last size the observer saw, to tell a fitted view from a zoomed one
@@ -143,11 +163,13 @@ export function Plan({ floor, solution, colorBy, banned, selected, onSelect, onT
   const focus = useMemo(() => {
     if (!rows || !selected) return null
     if (selected.kind === 'load') return feedPath(rows, selected.id)
+    if (selected.kind === 'space') return new Set((floor.spaces.find(s => s.id === selected.id)?.loads ?? []).flatMap(l => [...feedPath(rows, l)]))
     const row = used.get(selected.id)
     return row ? feedPath(rows, row.to) : null
-  }, [rows, selected, used])
+  }, [rows, selected, used, floor])
 
   const vb = { x: view.cx - size.w / 2 / (view.k || 1), y: view.cy - size.h / 2 / (view.k || 1), w: size.w / (view.k || 1), h: size.h / (view.k || 1) }
+  const room = over ? floor.spaces.find(x => x.id === over) : undefined
   const screen = (x: number, y: number) => ({ x: (x - vb.x) * view.k, y: (Y(y) - vb.y) * view.k })
   const line = (pts: Pt[]) => pts.map(([x, y]) => `${x},${Y(y)}`).join(' ')
   const mid = (pts: Pt[]): Pt => {
@@ -202,7 +224,7 @@ export function Plan({ floor, solution, colorBy, banned, selected, onSelect, onT
         <svg
           role="img"
           aria-label={`Power and lighting layout of ${floor.name}: ${used.size} cable runs to ${Object.keys(floor.rooms).length} loads`}
-          className={`size-full ${drag.current && moved.current ? 'cursor-grabbing' : 'cursor-default'}`}
+          className={`plan-sheet size-full ${drag.current && moved.current ? 'cursor-grabbing' : 'cursor-default'}`}
           viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`}
           style={{ fontFamily: 'inherit' }}
         >
@@ -223,6 +245,18 @@ export function Plan({ floor, solution, colorBy, banned, selected, onSelect, onT
               fill={s.kind === 'corridor' ? '#f6f7f9' : s.kind === 'core' ? 'url(#core)' : 'none'}
               stroke={s.kind === 'open' ? FAINT : 'none'} strokeWidth={0.04} strokeDasharray="0.3 0.3" />
           ))}
+
+          {/* rooms with a load respond: a tint under the pointer, an outline when picked */}
+          {floor.spaces.filter(s => s.loads.length > 0).map(s => {
+            const sel = selected?.kind === 'space' && selected.id === s.id
+            return (
+              <rect key={s.id} data-space={s.id} data-pick x={s.x} y={Y(s.y + s.d)} width={s.w} height={s.d} className="cursor-pointer"
+                fill={BLUE} fillOpacity={sel ? 0.07 : over === s.id ? 0.04 : 0} stroke={sel ? BLUE : 'none'} strokeWidth={0.08}
+                style={{ transition: 'fill-opacity 120ms ease' }}
+                onPointerEnter={e => { placeTip(e); setOver(s.id) }} onPointerMove={placeTip} onPointerLeave={() => setOver(o => (o === s.id ? null : o))}
+                onClick={e => { e.stopPropagation(); if (!moved.current) onSelect(sel ? null : { kind: 'space', id: s.id }) }} />
+            )
+          })}
 
           {/* structural grid, extended past the facade to its bubbles */}
           {layers.includes('grid') && (
@@ -304,6 +338,10 @@ export function Plan({ floor, solution, colorBy, banned, selected, onSelect, onT
               </g>
             )
           })}
+          {gone.runs.map(r => floor.routes[r.k] && (
+            <polyline key={`${gone.rev}:${r.k}`} data-gone={r.k} className="cable-gone" points={line(floor.routes[r.k])} fill="none" stroke={RED}
+              strokeWidth={strokeFor(r.size)} strokeDasharray="0.3 0.22" strokeLinejoin="round" style={{ pointerEvents: 'none' }} />
+          ))}
           {hover && floor.routes[hover] && (
             <polyline points={line(floor.routes[hover])} fill="none" stroke={BLUE} strokeOpacity={0.35} strokeWidth={0.5} strokeLinecap="round" strokeLinejoin="round" style={{ pointerEvents: 'none' }} />
           )}
@@ -403,6 +441,25 @@ export function Plan({ floor, solution, colorBy, banned, selected, onSelect, onT
             <div className="num text-muted-foreground">{callout.line}</div>
           </div>
           <div className="absolute bottom-1.5 left-1/2 size-3 -translate-x-1/2 rotate-45 border-r border-b bg-popover" />
+        </div>
+      )}
+
+      {room && !drag.current && (
+        <div ref={tip} role="tooltip" className="num pointer-events-none absolute z-10 flex w-max animate-in flex-col gap-1 rounded-lg border bg-popover px-2.5 py-2 text-xs shadow-md duration-150 fade-in">
+          <div className="flex items-baseline justify-between gap-4"><span className="font-medium">{room.name}</span><span className="text-muted-foreground">{room.area_m2.toFixed(0)} m²</span></div>
+          <div className="grid grid-cols-[auto_auto_auto_auto] gap-x-3 gap-y-0.5">
+            {room.loads.map(id => {
+              const l = floor.rooms[id], r = loadRes.get(id), feed = rows?.find(x => x.to === id)
+              return (
+                <Fragment key={id}>
+                  <span className="text-muted-foreground capitalize">{l.category}</span>
+                  <span className="text-right">{l.kw} kW</span>
+                  <span className={r && headroom(r.drop_pct, r.limit_pct) >= 0.9 ? 'text-warn' : undefined}>{r ? `${r.drop_pct.toFixed(2)} % of ${r.limit_pct} %` : '–'}</span>
+                  <span className="text-muted-foreground">{feed ? `${feed.ref} · ${feed.size_mm2} mm²` : 'not fed'}</span>
+                </Fragment>
+              )
+            })}
+          </div>
         </div>
       )}
 

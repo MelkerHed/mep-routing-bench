@@ -74,8 +74,10 @@ A browser app over the same solver, verifier and IFC export, on a realistic offi
 illustrative DEMO loads). Change a voltage-drop limit, the smallest cable, or double-click a tray to ban it, and the
 design is re-solved live: a heuristic design appears in under a second, then the plan re-routes each time HiGHS
 finds a cheaper one, while a small chart shows the proven lower bound climbing to meet the design's cost. Changing a
-rule mid-solve stops the solver. The plan and the 3D view colour cables by size, loading, voltage drop or losses,
-and mark every run and load within 10 % of a limit.
+rule mid-solve stops the solver. Replay on the chart plays the finished solve back design by design, with the runs
+each cheaper design dropped fading out in red. The plan and the 3D view colour cables by size, loading, voltage drop
+or losses, and mark every run and load within 10 % of a limit. A room shows its loads, drops and feeding cables under
+the pointer, and a click lights up everything that feeds it.
 The 3D tab renders the exported IFC4 file itself with web-ifc, so it shows what Revit or Bonsai would open.
 
 Each set of rules is a scenario in the sidebar, saved in the browser and compared against the first one. The

@@ -145,13 +145,15 @@ def test_stream_tells_the_solve_as_it_happens_and_ends_on_the_same_answer():
     assert events[-1]["type"] == "done"
     designs = [e["solution"] for e in events if e["type"] == "design"]
     costs = [d["cost_usd"] for d in designs]
-    assert costs == sorted(costs, reverse=True) and len(set(costs)) > 1  # the solver beat the heuristic on the way
+    assert costs == sorted(set(costs), reverse=True) and len(costs) > 1  # each one cheaper: the solver beat the heuristic
     assert all(d["verify"]["errors"] == [] for d in designs)  # every design shown has passed the checker
     bounds = [e["point"][2] for e in events if e["type"] == "bound" and e["point"][2] is not None]
     assert bounds and bounds == sorted(bounds)  # the lower bound only climbs
     final = events[-1]["solution"]
     assert final["status"] == "Optimal" and final["cost_usd"] == costs[-1] == final["trace"][-1][1] == final["trace"][-1][2]
     assert final == c.post("/api/solve", json=body).json()  # one cache: the plain endpoint returns the streamed result
+    assert [s["cost_usd"] for s in final["steps"]] == sorted(set(costs), reverse=True)  # kept for a replay: each design once
+    assert final["steps"][0]["status"] == "Heuristic" and final["steps"][-1]["design"] == final["design"]
     again = c.post("/api/solve/stream", json=body).text.splitlines()
     assert len(again) == 1 and json.loads(again[0])["solution"]["trace"] == final["trace"]  # a solved case replays its trace
 

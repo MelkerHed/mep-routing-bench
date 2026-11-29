@@ -1,4 +1,4 @@
-import { BanIcon, CheckIcon, CircleCheckIcon, TriangleAlertIcon } from 'lucide-react'
+import { BanIcon, CheckIcon, CircleCheckIcon, PlayIcon, TriangleAlertIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { Floor, Solved, TracePoint } from '../api'
 import { edgeKey, headroom, sizeColor, usd } from '../cables'
@@ -58,7 +58,7 @@ function CostBar({ parts }: { parts: { label: string; value: number; tone: strin
 }
 
 /** The solve drawn as it ran: the design's cost steps down, the proven lower bound climbs, and the proof is where they meet. */
-function Convergence({ trace }: { trace: TracePoint[] }) {
+function Convergence({ trace, onReplay }: { trace: TracePoint[]; onReplay?: () => void }) {
   const W = 280, H = 56, c = convergence(trace, W, H)
   if (!c) return null
   const last = trace[trace.length - 1]
@@ -75,15 +75,17 @@ function Convergence({ trace }: { trace: TracePoint[] }) {
       <figcaption className="num flex gap-3 text-xs text-muted-foreground">
         <span className="flex items-center gap-1.5"><span className="h-0.5 w-3 rounded-full bg-foreground" />Design cost</span>
         <span className="flex items-center gap-1.5"><span className="h-0.5 w-3 rounded-full bg-brand" />Lower bound</span>
-        <span className="ml-auto">{last[0].toFixed(1)} s</span>
+        {onReplay
+          ? <Button variant="ghost" size="xs" className="-my-1 -mr-2 ml-auto text-foreground" onClick={onReplay}><PlayIcon data-icon="inline-start" />Replay</Button>
+          : <span className="ml-auto">{last[0].toFixed(1)} s</span>}
       </figcaption>
     </figure>
   )
 }
 
-type ResultProps = { solution: Solved | null; stale: boolean; proving: boolean; trace: TracePoint[]; baseline?: { name: string; build: number; life: number } }
+type ResultProps = { solution: Solved | null; stale: boolean; proving: boolean; trace: TracePoint[]; onReplay?: () => void; baseline?: { name: string; build: number; life: number } }
 
-export function ResultPanel({ solution, stale, proving, trace, baseline }: ResultProps) {
+export function ResultPanel({ solution, stale, proving, trace, onReplay, baseline }: ResultProps) {
   if (!solution) {
     return (
       <div className="flex flex-col gap-3" aria-busy>
@@ -135,7 +137,7 @@ export function ResultPanel({ solution, stale, proving, trace, baseline }: Resul
           {live ? <Spinner role="presentation" aria-label={undefined} /> : proven ? <CircleCheckIcon className="size-4 text-ok" /> : <TriangleAlertIcon className="size-4 text-warn" />}
           {stale ? 'Searching for a design' : proving ? 'Proving optimality' : proven ? 'Proven optimal' : `Best found, ${solution.status.toLowerCase()}`}
         </div>
-        <Convergence trace={trace} />
+        <Convergence trace={trace} onReplay={onReplay} />
         <dl>
           <Fact k="Lower bound" v={usd(bound, 2)} />
           <Fact k="Gap to bound" v={gap == null ? '–' : `${gap.toFixed(2)} %`} />
@@ -150,6 +152,20 @@ export function ResultPanel({ solution, stale, proving, trace, baseline }: Resul
   )
 }
 
+/** One load as the design serves it: what it draws, the drop it sees against its limit, and the cable into it. */
+function LoadFacts({ floor, solution, id }: { floor: Floor; solution: Solved | null; id: string }) {
+  const l = floor.rooms[id], r = solution?.loads.find(x => x.id === id), feed = solution?.rows.find(x => x.to === id)
+  return <>
+    <div className="font-medium">{id} <span className="font-normal text-muted-foreground">{l.name}</span></div>
+    <dl>
+      <Fact k="Demand" v={`${l.kw} kW`} />
+      <Fact k="Circuit" v={l.category} />
+      {r && <Fact k="Voltage drop" v={`${r.drop_pct.toFixed(2)} % of ${r.limit_pct} %`} />}
+      {feed && <Fact k="Fed by" v={`${feed.ref}, ${feed.size_mm2} mm²`} />}
+    </dl>
+  </>
+}
+
 type InspectorProps = {
   floor: Floor
   solution: Solved | null
@@ -161,20 +177,24 @@ type InspectorProps = {
 export function Inspector({ floor, solution, selected, banned, onToggleBan }: InspectorProps) {
   if (!selected) return null
   if (selected.kind === 'load') {
-    const l = floor.rooms[selected.id]
-    if (!l) return null
-    const r = solution?.loads.find(x => x.id === selected.id), feed = solution?.rows.find(x => x.to === selected.id)
+    if (!floor.rooms[selected.id]) return null
     return (
       <section className="flex animate-in flex-col gap-1 duration-200 fade-in slide-in-from-bottom-1" aria-label="Selected load">
-        <Separator className="mb-4" />
         <Heading>Selection</Heading>
-        <div className="font-medium">{selected.id} <span className="font-normal text-muted-foreground">{l.name}</span></div>
-        <dl>
-          <Fact k="Demand" v={`${l.kw} kW`} />
-          <Fact k="Circuit" v={l.category} />
-          {r && <Fact k="Voltage drop" v={`${r.drop_pct.toFixed(2)} % of ${r.limit_pct} %`} />}
-          {feed && <Fact k="Fed by" v={`${feed.ref}, ${feed.size_mm2} mm²`} />}
-        </dl>
+        <LoadFacts floor={floor} solution={solution} id={selected.id} />
+        <Separator className="mt-4" />
+      </section>
+    )
+  }
+  if (selected.kind === 'space') {
+    const sp = floor.spaces.find(x => x.id === selected.id)
+    if (!sp) return null
+    return (
+      <section className="flex animate-in flex-col gap-1 duration-200 fade-in slide-in-from-bottom-1" aria-label="Selected room">
+        <Heading>Selection</Heading>
+        <div className="flex items-baseline justify-between font-medium">{sp.name}<span className="num font-normal text-muted-foreground">{sp.area_m2.toFixed(0)} m²</span></div>
+        {sp.loads.map(id => <div key={id} className="mt-2 flex flex-col gap-1"><LoadFacts floor={floor} solution={solution} id={id} /></div>)}
+        <Separator className="mt-4" />
       </section>
     )
   }
@@ -184,7 +204,6 @@ export function Inspector({ floor, solution, selected, banned, onToggleBan }: In
   const tray = floor.nodes[a]?.kind !== 'room' && floor.nodes[b]?.kind !== 'room', off = banned.has(selected.id)
   return (
     <section className="flex animate-in flex-col gap-1 duration-200 fade-in slide-in-from-bottom-1" aria-label="Selected run">
-      <Separator className="mb-4" />
       <Heading>Selection</Heading>
       <div className="flex items-center gap-2 font-medium">
         {row && <span className="h-1.5 w-4 rounded-full" style={{ background: sizeColor(row.size_mm2, floor.cables) }} />}
@@ -206,6 +225,7 @@ export function Inspector({ floor, solution, selected, banned, onToggleBan }: In
           {off ? 'Allow this run' : 'Exclude this run'}
         </Button>
       )}
+      <Separator className="mt-4" />
     </section>
   )
 }

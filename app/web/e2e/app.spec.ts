@@ -138,6 +138,39 @@ test('a solve is shown as it happens: the bound climbs to the design cost, and a
   await expect(chart).toHaveAttribute('aria-label', end)
 })
 
+test('replay plays back the designs the solver found: the dropped runs fade out and it ends on the proven one', async ({ page }) => {
+  await solved(page)
+  await page.locator('[data-edge="R|T1_3"]').dispatchEvent('dblclick') // the heuristic's design here is not the optimum
+  await expect(rules(page)).toContainText('R – T1_3')
+  await expect(status(page)).toContainText('Proven optimal', { timeout: 60_000 })
+  const proven = await figure(page, 'Build cost')
+  await page.getByRole('button', { name: 'Replay' }).click()
+  await expect(status(page)).toContainText('Replaying the solve')
+  await expect(result(page).getByText('Proving optimality')).toBeVisible()
+  expect(await figure(page, 'Build cost')).toBeGreaterThan(proven) // the first design found
+  await expect(page.locator('[data-gone]').first()).toBeAttached({ timeout: 10_000 }) // runs the cheaper design dropped
+  await expect(status(page)).toContainText('Proven optimal', { timeout: 15_000 })
+  expect(await figure(page, 'Build cost')).toBe(proven)
+  await expect(page.getByRole('button', { name: 'Replay' })).toBeVisible()
+})
+
+test('a room shows what feeds it under the pointer, and a click selects it', async ({ page }) => {
+  await solved(page)
+  const room = page.locator('[data-space="OP3"]')
+  const { x, y, width, height } = (await room.boundingBox())!
+  const at = [x + (width * 8) / 18, y + height * 0.3] as const // on grid line 2 where it crosses the room: the drawing over a room must not take the pointer
+  await page.mouse.move(at[0] - 4, at[1])
+  await page.mouse.move(...at)
+  await expect(page.getByRole('tooltip')).toContainText(/Open plan north-west.*power.*kW.*% of 5 %.*mm².*lighting/s)
+  await page.mouse.click(...at)
+  const box = page.getByLabel('Selected room')
+  await expect(box).toContainText('Open plan north-west')
+  await expect(box.getByText('Fed by')).toHaveCount(2)
+  await expect(box).toBeInViewport() // above the result, not under it
+  await page.mouse.click(...at)
+  await expect(box).toHaveCount(0)
+})
+
 test('the cost split adds up to the lifetime cost', async ({ page }) => {
   await solved(page)
   const parts = (await page.getByTestId('cost-split').locator('dd').allInnerTexts()).map(money)

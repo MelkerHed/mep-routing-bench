@@ -30,6 +30,8 @@ export type Solved = {
   verify: { errors: string[]; cost_usd: number; max_vdrop_pct: number; loss_w: number; lifetime_usd: number }
   rows: Row[]; loads: LoadResult[]; bom: BomLine[]; design: { arcs: { from: string; to: string; size_mm2: number }[] }
   trace: TracePoint[]
+  /** Each design the solver held on the way, cheapest last. Only on a finished solve. */
+  steps?: Solved[]
 }
 export type Unsolved = { status: string; design: null; message: string }
 export type Solution = Solved | Unsolved

@@ -7,7 +7,7 @@
 html, body, #root { height: 100%; }
 body { font-feature-settings: "cv11", "ss01", "ss03"; -webkit-font-smoothing: antialiased; }
 .num { font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } .cable-flow { display: none; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } .cable-flow, .cable-gone { display: none; } }
 
 /* A cable draws itself along its route when it joins the design; its size tag follows. Unchanged cables stay still. */
 .cable-draw { stroke-dasharray: 1 1; animation: cable-draw 420ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
@@ -17,6 +17,11 @@ body { font-feature-settings: "cv11", "ss01", "ss03"; -webkit-font-smoothing: an
 /* Power flow: light dashes travel from the supply end; the busier the run, the faster (duration set per run). */
 .cable-flow { stroke-dasharray: 0.22 0.9; animation: cable-flow 1.2s linear infinite, tag-in 300ms ease-out backwards; }
 @keyframes cable-flow { from { stroke-dashoffset: 1.12; } to { stroke-dashoffset: 0; } }
+/* A run the new design dropped lingers in red, then fades. */
+/* Only pick targets take the pointer: a grid line or a door swing crossing a room must not break its hover. */
+.plan-sheet :not([data-pick], [data-pick] *) { pointer-events: none; }
+.cable-gone { animation: cable-gone 1500ms ease-in forwards; }
+@keyframes cable-gone { from { opacity: 0.9; } 55% { opacity: 0.75; } to { opacity: 0; } }
 /* A ring that keeps widening from anything within 10 % of a limit. */
 .pulse { transform-box: fill-box; transform-origin: center; animation: pulse 1.8s ease-out infinite; }
 @keyframes pulse { from { transform: scale(0.45); opacity: 0.9; } to { transform: scale(1.7); opacity: 0; } }

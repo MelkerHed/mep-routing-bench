@@ -1,5 +1,5 @@
 import { CircleAlertIcon, DownloadIcon } from 'lucide-react'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { download, getFloor, ifcBytes, solve, solveStream, type Assist, type Floor, type Objective, type Rules, type Solution, type Solved, type SolveRequest, type TracePoint } from './api'
 import { edgeKey, feedPath, type ColorBy } from './cables'
@@ -59,6 +59,9 @@ export default function App() {
   const [selected, setSelected] = useState<Selection>(null)
   const [solvedKey, setSolvedKey] = useState('')
   const [trace, setTrace] = useState<TracePoint[]>([])
+  const [replaying, setReplaying] = useState(false)
+  const [cleared, setCleared] = useState(false)
+  const replayTimers = useRef<number[]>([])
   const [exporting, setExporting] = useState(false)
   const [colorBy, setColorBy] = useState<ColorBy>('size')
 
@@ -81,6 +84,7 @@ export default function App() {
 
   useEffect(() => {
     const ac = new AbortController(), t0 = Date.now(), key = JSON.stringify(request)
+    replayTimers.current.forEach(clearTimeout); setReplaying(false); setCleared(false)
     setPhase('solving'); setError(null); setElapsed(0); setTrace([])
     const tick = setInterval(() => setElapsed(Math.round((Date.now() - t0) / 1000)), 1000)
     const start = setTimeout(async () => { // debounce: typing a limit should not queue a solve per keystroke
@@ -112,6 +116,17 @@ export default function App() {
   }, [phase, book.list, summaries])
 
   const solved = solution?.design ? (solution as Solved) : null
+  // Play a finished solve back at a pace the eye can follow: each design the solver held, then the answer.
+  const steps = phase === 'done' && !replaying ? solved?.steps : undefined
+  const replay = steps && steps.length > 1 ? () => {
+    const full = solved!
+    setReplaying(true); setCleared(true) // the plan starts empty, so the first design draws itself out of the riser
+    replayTimers.current = steps.map((s, i) => window.setTimeout(() => {
+      const end = i === steps.length - 1, until = steps[i + 1]?.solver_seconds ?? Infinity
+      setSolution(end ? full : s); setPhase(end ? 'done' : 'proving'); setReplaying(!end); setCleared(false)
+      setTrace(full.trace.filter(p => p[0] < until)) // the solve up to the moment the next design replaced this one
+    }, 250 + i * 1600))
+  } : undefined
   const infeasible = phase === 'done' && solution != null && !solution.design
   const banned = useMemo(() => new Set(rules.banned_edges.map(([a, b]) => edgeKey(a, b))), [rules.banned_edges])
   const toggleBan = useCallback((a: string, b: string) => setRules(r => {
@@ -121,9 +136,10 @@ export default function App() {
   const focus = useMemo(() => {
     if (!selected || !solved) return null
     if (selected.kind === 'load') return feedPath(solved.rows, selected.id)
+    if (selected.kind === 'space') return new Set((floor?.spaces.find(s => s.id === selected.id)?.loads ?? []).flatMap(l => [...feedPath(solved.rows, l)]))
     const row = solved.rows.find(r => edgeKey(r.from, r.to) === selected.id)
     return row ? feedPath(solved.rows, row.to) : null
-  }, [selected, solved])
+  }, [selected, solved, floor])
 
   const add = (s: Omit<Scenario, 'id'>) => { const id = crypto.randomUUID(); setBook(b => ({ list: [...b.list, { ...s, id }], active: id })) }
   const applyAssist = (a: Assist, ask: string) => add({ name: a.name, rules: a.rules, objective: a.objective, ask, note: a.summary })
@@ -176,7 +192,7 @@ export default function App() {
           </nav>
           <div className="ml-auto flex shrink-0 items-center gap-2">
             <Badge variant="outline" role="status" className="h-6 gap-1.5 px-2 font-normal">
-              {phase !== 'done' ? <><Spinner role="presentation" aria-label={undefined} />{phase === 'proving' ? `Proving optimality · ${elapsed} s` : 'Solving'}</>
+              {phase !== 'done' ? <><Spinner role="presentation" aria-label={undefined} />{replaying ? 'Replaying the solve' : phase === 'proving' ? `Proving optimality · ${elapsed} s` : 'Solving'}</>
                 : error ? <><span className="size-1.5 rounded-full bg-destructive" />Solve failed</>
                 : !solved ? <><span className="size-1.5 rounded-full bg-destructive" />No feasible design</>
                 : solved.gap_pct === 0 ? <><span className="size-1.5 rounded-full bg-ok" />Proven optimal</>
@@ -197,7 +213,7 @@ export default function App() {
               </TabsList>
               {!floor ? <div className="flex size-full items-center justify-center" aria-busy><Spinner className="size-5 text-muted-foreground" /></div> : <>
                 <TabsContent value="plan" className="min-h-0">
-                  <Plan floor={floor} solution={solved} colorBy={colorBy} banned={banned} selected={selected} onSelect={setSelected} onToggleBan={toggleBan} />
+                  <Plan floor={floor} solution={cleared ? null : solved} colorBy={colorBy} banned={banned} selected={selected} onSelect={setSelected} onToggleBan={toggleBan} />
                 </TabsContent>
                 <TabsContent value="3d" className="min-h-0">
                   <Suspense fallback={<div className="flex size-full items-center justify-center"><Spinner className="size-5 text-muted-foreground" /></div>}>
@@ -219,9 +235,9 @@ export default function App() {
 
           <aside aria-label="Result" className="flex min-h-0 flex-col border-t lg:border-t-0 lg:border-l">
             <div tabIndex={0} className="flex flex-col gap-5 p-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
-              {infeasible ? <p className="text-muted-foreground">No design under these rules.</p>
-                : <ResultPanel solution={solved} stale={busy && solved != null} proving={phase === 'proving'} trace={phase === 'done' ? solved?.trace ?? [] : trace} baseline={base ? { name: first.name, ...base } : undefined} />}
               {floor && <Inspector floor={floor} solution={solved} selected={selected} banned={banned} onToggleBan={toggleBan} />}
+              {infeasible ? <p className="text-muted-foreground">No design under these rules.</p>
+                : <ResultPanel solution={solved} stale={busy && solved != null} proving={phase === 'proving'} trace={phase === 'done' ? solved?.trace ?? [] : trace} onReplay={replay} baseline={base ? { name: first.name, ...base } : undefined} />}
             </div>
             {floor && <Assistant floor={floor} rules={rules} objective={objective} log={book.list.filter(s => s.ask)} active={current.id} onApply={applyAssist} onSelect={pick} />}
           </aside>

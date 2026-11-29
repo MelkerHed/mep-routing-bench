@@ -91,7 +91,8 @@ def package(p: dict, req: SolveRequest, r: dict, h: dict | None, trace: list) ->
 
 def _solve(key: str, progress=None) -> dict:
     """progress(event) hears each design the solver finds and each bound sample; True from it stops the solve.
-    Every proved result keeps its trace ([seconds, cost, bound] samples), so a cached answer can still show the solve."""
+    Every proved result keeps its trace ([seconds, cost, bound] samples) and its steps (each design on the way), so a
+    cached answer can still show and replay the solve."""
     if key in CACHE:
         return CACHE[key]
     req = SolveRequest.model_validate_json(key)
@@ -101,20 +102,30 @@ def _solve(key: str, progress=None) -> dict:
     except (ValueError, LookupError, nx.NetworkXException):
         h = None
     trace: list = []
+    steps: list = []  # each design on the way, cheapest last: what a replay of the solve shows
     stopped = False
+
+    def step(r: dict) -> dict | None:
+        """The design packaged for the app if it is the first or cheaper than the last one shown, else None."""
+        if steps and r["cost_usd"] >= steps[-1]["cost_usd"]:
+            return None
+        steps.append(package(p, req, r, h, []))
+        return steps[-1]
+
     if not req.proof:
         if not h or not h["design"]:
             return {"status": "pending", "design": None, "message": "The quick heuristic found nothing; waiting for the solver."}
         r = {**h, "status": "Heuristic", "bound_usd": None}
     else:
-        if progress and h and h["design"]:
-            progress({"type": "design", "solution": package(p, req, {**h, "status": "Heuristic", "bound_usd": None}, h, [])})
+        first = step({**h, "status": "Heuristic", "bound_usd": None}) if h and h["design"] else None
+        if progress and first:
+            progress({"type": "design", "solution": first})
 
         def hear(e: dict) -> bool:
             nonlocal stopped
             trace.append([e["seconds"], e["cost_usd"], e["bound_usd"]])
+            found = "design" in e and step({**e, "status": "Improving", "solver_seconds": e["seconds"]})
             if progress:
-                found = "design" in e and package(p, req, {**e, "status": "Improving", "solver_seconds": e["seconds"]}, h, [])
                 stopped = bool(progress({"type": "design", "solution": found} if found else {"type": "bound", "point": trace[-1]}))
             return stopped
 
@@ -131,7 +142,7 @@ def _solve(key: str, progress=None) -> dict:
     else:
         if trace:  # close the trace on the final answer, so the chart ends where the result does
             trace.append([round(r["solver_seconds"], 2), r["cost_usd"], r.get("bound_usd")])
-        out = package(p, req, r, h, trace)
+        out = {**package(p, req, r, h, trace), "steps": steps}
     if len(CACHE) >= 64:
         CACHE.pop(next(iter(CACHE)))
     CACHE[key] = out
