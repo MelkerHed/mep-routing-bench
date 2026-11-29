@@ -124,6 +124,20 @@ test('the plan colours cables by loading, drop or losses, flags runs near their 
   await expect(page.locator('.cable-flow')).toHaveCount(0)
 })
 
+test('a solve is shown as it happens: the bound climbs to the design cost, and a solved case replays it', async ({ page }) => {
+  await solved(page)
+  await page.getByLabel('Lighting drop').fill('2.7') // a rule set no other test solves, so the server solves it live
+  await expect(result(page).getByText('Proving optimality')).toBeVisible({ timeout: 15_000 })
+  const chart = page.getByTestId('convergence').getByRole('img')
+  await expect(chart).toHaveAccessibleName(/lower bound \$/) // drawn while the proof is still running
+  await expect(status(page)).toContainText('Proven optimal', { timeout: 30_000 })
+  const end = (await chart.getAttribute('aria-label'))!
+  expect(end).toMatch(/design (\$[\d,.]+), lower bound \1$/) // the proof: the bound met the design's cost
+  await page.reload() // the scenario is remembered and the server has the answer: the chart replays the finished solve
+  await expect(status(page)).toContainText('Proven optimal', { timeout: 30_000 })
+  await expect(chart).toHaveAttribute('aria-label', end)
+})
+
 test('the cost split adds up to the lifetime cost', async ({ page }) => {
   await solved(page)
   const parts = (await page.getByTestId('cost-split').locator('dd').allInnerTexts()).map(money)

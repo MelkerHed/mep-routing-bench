@@ -20,6 +20,8 @@ export type Row = {
   ref: string; from: string; to: string; size_mm2: number; length_m: number; current_a: number; rating_a: number
   drop_pct: number; drop_from_riser_pct: number; loss_w: number
 }
+/** One sample of a solve: seconds in, the best design's cost so far, and the proven lower bound. */
+export type TracePoint = [seconds: number, cost: number | null, bound: number | null]
 export type LoadResult = Load & { id: string; drop_pct: number; limit_pct: number }
 export type BomLine = { size_mm2: number; length_m: number; cable_usd: number; install_usd: number; runs: number }
 export type Solved = {
@@ -27,6 +29,7 @@ export type Solved = {
   solver_seconds: number; heuristic_cost_usd: number | null; cable_m: number
   verify: { errors: string[]; cost_usd: number; max_vdrop_pct: number; loss_w: number; lifetime_usd: number }
   rows: Row[]; loads: LoadResult[]; bom: BomLine[]; design: { arcs: { from: string; to: string; size_mm2: number }[] }
+  trace: TracePoint[]
 }
 export type Unsolved = { status: string; design: null; message: string }
 export type Solution = Solved | Unsolved
@@ -46,6 +49,27 @@ const post = (path: string, req: unknown, signal?: AbortSignal) =>
 export const getFloor = (id: string) => fetch(`/api/floors/${id}`).then(r => json<Floor>(r))
 
 export const solve = (req: SolveRequest, signal?: AbortSignal) => post('/api/solve', req, signal).then(r => json<Solution>(r))
+
+export type SolveEvent = { type: 'design'; solution: Solved } | { type: 'bound'; point: TracePoint }
+
+/** The solve as it happens: each design the solver finds and each bound sample, then the final answer. */
+export async function solveStream(req: SolveRequest, signal: AbortSignal, on: (e: SolveEvent) => void): Promise<Solution> {
+  const r = await post('/api/solve/stream', req, signal)
+  if (!r.ok || !r.body) return json<Solution>(r)
+  const reader = r.body.pipeThrough(new TextDecoderStream()).getReader()
+  for (let buf = ''; ;) {
+    const { value, done } = await reader.read()
+    if (done) throw new Error('The solve ended without an answer')
+    const lines = (buf + value).split('\n')
+    buf = lines.pop() ?? ''
+    for (const line of lines.filter(Boolean)) {
+      const e = JSON.parse(line) as SolveEvent | { type: 'done'; solution: Solution } | { type: 'error'; detail: string }
+      if (e.type === 'error') throw new Error(e.detail)
+      if (e.type === 'done') return e.solution
+      on(e)
+    }
+  }
+}
 
 /** What the assistant made of an instruction: a full rule set, a name for it, and what the call cost. */
 export type Assist = { rules: Rules; objective: Objective; name: string; summary: string; unsupported: string; cost_usd: number; model: string }

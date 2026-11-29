@@ -72,11 +72,14 @@ The pure LLM's two "cheaper" designs are cheaper only because they break the vol
 A browser app over the same solver, verifier and IFC export, on a realistic office floor
 (`benchmark_data/office_floor.py`: 48 x 24 m plate, central core, ring corridor, ceiling trays, 32 circuits, 100 kW,
 illustrative DEMO loads). Change a voltage-drop limit, the smallest cable, or double-click a tray to ban it, and the
-design is re-solved: a heuristic design appears in under a second, then HiGHS proves it optimal (or shows the gap).
+design is re-solved live: a heuristic design appears in under a second, then the plan re-routes each time HiGHS
+finds a cheaper one, while a small chart shows the proven lower bound climbing to meet the design's cost. Changing a
+rule mid-solve stops the solver. The plan and the 3D view colour cables by size, loading, voltage drop or losses,
+and mark every run and load within 10 % of a limit.
 The 3D tab renders the exported IFC4 file itself with web-ifc, so it shows what Revit or Bonsai would open.
 
-Each set of rules is a scenario in the sidebar, saved in the browser and compared against the first one. The box
-above them takes an instruction in words ("no cable on the north feeder, lighting drop under 2 %") and a Claude
+Each set of rules is a scenario in the sidebar, saved in the browser and compared against the first one. The
+assistant under the result takes an instruction in words ("no cable on the north feeder, lighting drop under 2 %") and a Claude
 model writes the rules for a new scenario. It only writes rules, limited to tray runs and cable sizes that exist;
 the solver designs and the independent checker verifies exactly as before. It needs `MEP_ANTHROPIC_API_KEY` (or
 `ANTHROPIC_API_KEY`) in the server's environment and costs about two cents an instruction on the default model;

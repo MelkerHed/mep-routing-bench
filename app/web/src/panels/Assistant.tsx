@@ -57,7 +57,7 @@ export function Assistant({ floor, rules, objective, log, active, onApply, onSel
     <section aria-label="Assistant" className="flex shrink-0 flex-col gap-2 border-t bg-sidebar p-4">
       <Heading action={spent > 0 && <span className="num text-xs text-muted-foreground">{usd(spent, 3)} this session</span>}>Assistant</Heading>
       {(log.length > 0 || busy) && (
-        <div className="flex max-h-44 flex-col gap-2.5 overflow-y-auto overscroll-contain" aria-label="Instructions so far">
+        <div className="flex max-h-44 flex-col gap-2.5 overflow-y-auto overscroll-contain" aria-label="Instructions so far" aria-live="polite">
           {log.map(s => (
             <div key={s.id} className="flex flex-col gap-1">
               <Message align="end"><MessageContent><Bubble variant="muted" align="end" className="max-w-[92%]"><BubbleContent className="px-2.5 py-1.5 leading-5">{s.ask}</BubbleContent></Bubble></MessageContent></Message>

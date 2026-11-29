@@ -1,4 +1,6 @@
 """API tests: the app must return the solver's own numbers, reject bad input, and export a valid, traceable IFC."""
+import json
+
 import ifcopenshell
 import ifcopenshell.util.system
 import ifcopenshell.validate
@@ -134,3 +136,28 @@ def test_assist_needs_a_key_and_a_real_instruction(monkeypatch):
     assert c.post("/api/assist", json={"instruction": "x"}).status_code == 422
     monkeypatch.setattr(llm, "API_KEY", None)
     assert c.post("/api/assist", json={"instruction": "south feeder only"}).status_code == 503
+
+
+def test_stream_tells_the_solve_as_it_happens_and_ends_on_the_same_answer():
+    body = {"rules": {"banned_edges": [["R", "T1_3"]], "vdrop_pct": {"lighting": 2, "power": 5}}}
+    events = [json.loads(line) for line in c.post("/api/solve/stream", json=body).text.splitlines()]
+    assert events[0]["type"] == "design" and events[0]["solution"]["status"] == "Heuristic"
+    assert events[-1]["type"] == "done"
+    designs = [e["solution"] for e in events if e["type"] == "design"]
+    costs = [d["cost_usd"] for d in designs]
+    assert costs == sorted(costs, reverse=True) and len(set(costs)) > 1  # the solver beat the heuristic on the way
+    assert all(d["verify"]["errors"] == [] for d in designs)  # every design shown has passed the checker
+    bounds = [e["point"][2] for e in events if e["type"] == "bound" and e["point"][2] is not None]
+    assert bounds and bounds == sorted(bounds)  # the lower bound only climbs
+    final = events[-1]["solution"]
+    assert final["status"] == "Optimal" and final["cost_usd"] == costs[-1] == final["trace"][-1][1] == final["trace"][-1][2]
+    assert final == c.post("/api/solve", json=body).json()  # one cache: the plain endpoint returns the streamed result
+    again = c.post("/api/solve/stream", json=body).text.splitlines()
+    assert len(again) == 1 and json.loads(again[0])["solution"]["trace"] == final["trace"]  # a solved case replays its trace
+
+
+def test_a_stopped_solve_is_not_kept():
+    from app.api.main import CACHE, SolveRequest, _solve
+    key = SolveRequest(objective="lifetime", time_limit=5).model_dump_json()
+    r = _solve(key, lambda e: True)
+    assert r["status"] == "stopped" and key not in CACHE

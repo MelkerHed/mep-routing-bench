@@ -1,12 +1,14 @@
 import { BanIcon, CheckIcon, CircleCheckIcon, TriangleAlertIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import type { Floor, Solved } from '../api'
+import type { Floor, Solved, TracePoint } from '../api'
 import { edgeKey, headroom, sizeColor, usd } from '../cables'
+import { convergence } from '../convergence'
 import type { Selection } from '../Plan'
 import { Fact, Heading } from './Rules'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/utils'
 
 function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
@@ -55,9 +57,33 @@ function CostBar({ parts }: { parts: { label: string; value: number; tone: strin
   )
 }
 
-type ResultProps = { solution: Solved | null; stale: boolean; proving: boolean; baseline?: { name: string; build: number; life: number } }
+/** The solve drawn as it ran: the design's cost steps down, the proven lower bound climbs, and the proof is where they meet. */
+function Convergence({ trace }: { trace: TracePoint[] }) {
+  const W = 280, H = 56, c = convergence(trace, W, H)
+  if (!c) return null
+  const last = trace[trace.length - 1]
+  return (
+    <figure className="my-1 flex flex-col gap-1" data-testid="convergence">
+      <div className="relative">
+      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="h-14 w-full overflow-visible" role="img"
+        aria-label={`Solve after ${last[0]} s: design ${last[1] == null ? 'not found yet' : usd(last[1], 2)}, lower bound ${usd(last[2], 2)}`}>
+        <path d={c.bound} fill="none" strokeWidth="1.5" vectorEffect="non-scaling-stroke" strokeLinejoin="round" className="stroke-brand" />
+        {c.cost && <path d={c.cost} fill="none" strokeWidth="1.5" vectorEffect="non-scaling-stroke" className="stroke-foreground" />}
+      </svg>
+      {c.met && c.end.cost != null && <span className="tag-in absolute size-2 -translate-1/2 rounded-full bg-ok ring-2 ring-background" style={{ left: `${c.end.x / W * 100}%`, top: `${c.end.cost / H * 100}%` }} />}
+      </div>
+      <figcaption className="num flex gap-3 text-xs text-muted-foreground">
+        <span className="flex items-center gap-1.5"><span className="h-0.5 w-3 rounded-full bg-foreground" />Design cost</span>
+        <span className="flex items-center gap-1.5"><span className="h-0.5 w-3 rounded-full bg-brand" />Lower bound</span>
+        <span className="ml-auto">{last[0].toFixed(1)} s</span>
+      </figcaption>
+    </figure>
+  )
+}
 
-export function ResultPanel({ solution, stale, proving, baseline }: ResultProps) {
+type ResultProps = { solution: Solved | null; stale: boolean; proving: boolean; trace: TracePoint[]; baseline?: { name: string; build: number; life: number } }
+
+export function ResultPanel({ solution, stale, proving, trace, baseline }: ResultProps) {
   if (!solution) {
     return (
       <div className="flex flex-col gap-3" aria-busy>
@@ -71,6 +97,11 @@ export function ResultPanel({ solution, stale, proving, baseline }: ResultProps)
   const v = solution.verify, life = solution.objective === 'lifetime'
   const worst = solution.loads.reduce((a, b) => (headroom(b.drop_pct, b.limit_pct) > headroom(a.drop_pct, a.limit_pct) ? b : a))
   const proven = !proving && solution.gap_pct === 0
+  // While the solver works, the bound and the gap are its latest, not the last finished solve's.
+  // Before it has a design of its own (stale), the old design stays on screen and only the bound is news.
+  const live = proving || stale, now = trace[trace.length - 1]
+  const bound = live ? now?.[2] ?? null : solution.bound_usd
+  const gap = !live ? solution.gap_pct : stale || bound == null ? null : Math.max(0, (solution.cost_usd - bound) / solution.cost_usd * 100)
   const sum = (f: (b: Solved['bom'][number]) => number) => solution.bom.reduce((t, b) => t + f(b), 0)
   const headline = life ? v.lifetime_usd : v.cost_usd, delta = baseline && Math.round(headline - (life ? baseline.life : baseline.build))
   return (
@@ -91,7 +122,7 @@ export function ResultPanel({ solution, stale, proving, baseline }: ResultProps)
         ]} />
       </section>
 
-      <section className="grid grid-cols-2 gap-x-4 divide-y border-y *:nth-[-n+2]:border-t-0 [&>*:nth-child(odd)]:border-r [&>*:nth-child(even)]:pl-4">
+      <section className="grid grid-cols-2 divide-y border-y *:nth-[-n+2]:border-t-0 [&>*:nth-child(odd)]:border-r [&>*:nth-child(odd)]:pr-4 [&>*:nth-child(even)]:pl-4">
         <Stat label={life ? 'Build cost' : 'Lifetime cost'} value={usd(life ? v.cost_usd : v.lifetime_usd)} sub={life ? undefined : '25 yr, present value'} />
         <Stat label="Worst voltage drop" value={`${worst.drop_pct.toFixed(2)} %`} sub={`${worst.id}, limit ${worst.limit_pct} %`} />
         <Stat label="Cable laid" value={`${solution.cable_m.toLocaleString('en-US')} m`} sub={`${solution.rows.length} runs`} />
@@ -101,14 +132,15 @@ export function ResultPanel({ solution, stale, proving, baseline }: ResultProps)
       <section className="flex flex-col gap-1">
         <Heading>Verification</Heading>
         <div className="flex items-center gap-2 py-1 font-medium">
-          {proven ? <CircleCheckIcon className="size-4 text-ok" /> : <TriangleAlertIcon className="size-4 text-warn" />}
-          {proving ? 'Heuristic design, proof running' : proven ? 'Proven optimal' : `Best found, ${solution.status.toLowerCase()}`}
+          {live ? <Spinner role="presentation" aria-label={undefined} /> : proven ? <CircleCheckIcon className="size-4 text-ok" /> : <TriangleAlertIcon className="size-4 text-warn" />}
+          {stale ? 'Searching for a design' : proving ? 'Proving optimality' : proven ? 'Proven optimal' : `Best found, ${solution.status.toLowerCase()}`}
         </div>
+        <Convergence trace={trace} />
         <dl>
-          <Fact k="Lower bound" v={usd(solution.bound_usd, 2)} />
-          <Fact k="Gap to bound" v={solution.gap_pct == null ? '–' : `${solution.gap_pct.toFixed(2)} %`} />
+          <Fact k="Lower bound" v={usd(bound, 2)} />
+          <Fact k="Gap to bound" v={gap == null ? '–' : `${gap.toFixed(2)} %`} />
           {solution.heuristic_cost_usd != null && <Fact k="Heuristic start" v={usd(solution.heuristic_cost_usd, 2)} />}
-          <Fact k="Solve time" v={`${solution.solver_seconds} s`} />
+          <Fact k="Solve time" v={`${live ? (now?.[0] ?? 0).toFixed(1) : solution.solver_seconds} s`} />
           <Fact k="Independent check" v={v.errors.length === 0
             ? <span className="inline-flex items-center gap-1 text-ok"><CheckIcon className="size-3.5" />0 violations</span>
             : <span className="text-destructive">{v.errors.length} violations</span>} />

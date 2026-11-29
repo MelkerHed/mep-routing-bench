@@ -1,7 +1,7 @@
 import { CircleAlertIcon, DownloadIcon } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { download, getFloor, ifcBytes, solve, type Assist, type Floor, type Objective, type Rules, type Solution, type Solved, type SolveRequest } from './api'
+import { download, getFloor, ifcBytes, solve, solveStream, type Assist, type Floor, type Objective, type Rules, type Solution, type Solved, type SolveRequest, type TracePoint } from './api'
 import { edgeKey, feedPath, type ColorBy } from './cables'
 import { Plan, type Selection } from './Plan'
 import { Assistant } from './panels/Assistant'
@@ -58,6 +58,7 @@ export default function App() {
   const [elapsed, setElapsed] = useState(0)
   const [selected, setSelected] = useState<Selection>(null)
   const [solvedKey, setSolvedKey] = useState('')
+  const [trace, setTrace] = useState<TracePoint[]>([])
   const [exporting, setExporting] = useState(false)
   const [colorBy, setColorBy] = useState<ColorBy>('size')
 
@@ -80,17 +81,16 @@ export default function App() {
 
   useEffect(() => {
     const ac = new AbortController(), t0 = Date.now(), key = JSON.stringify(request)
-    let proved = false
-    setPhase('solving'); setError(null); setElapsed(0)
+    setPhase('solving'); setError(null); setElapsed(0); setTrace([])
     const tick = setInterval(() => setElapsed(Math.round((Date.now() - t0) / 1000)), 1000)
     const start = setTimeout(async () => { // debounce: typing a limit should not queue a solve per keystroke
-      // The heuristic answers in milliseconds, so show its design while the solver proves (or beats) it.
-      if (request.objective === 'build') solve({ ...request, proof: false }, ac.signal).then(q => {
-        if (!proved && q.design) { setSolution(q); setPhase('proving') }
-      }, () => {})
       try {
-        const full = await solve(request, ac.signal)
-        proved = true
+        // The solver reports as it works: the heuristic's design first, then each cheaper one, so the plan re-routes live.
+        const full = await solveStream(request, ac.signal, e => {
+          if (e.type === 'bound') return setTrace(t => [...t, e.point])
+          setSolution(e.solution); setPhase('proving')
+          if (e.solution.status === 'Improving') setTrace(t => [...t, [e.solution.solver_seconds, e.solution.cost_usd, e.solution.bound_usd]])
+        })
         setSolution(full); setSolvedKey(key); setPhase('done')
         setSummaries(m => ({ ...m, [key]: summarize(full) }))
       } catch (e) {
@@ -220,7 +220,7 @@ export default function App() {
           <aside aria-label="Result" className="flex min-h-0 flex-col border-t lg:border-t-0 lg:border-l">
             <div tabIndex={0} className="flex flex-col gap-5 p-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
               {infeasible ? <p className="text-muted-foreground">No design under these rules.</p>
-                : <ResultPanel solution={solved} stale={busy && solved != null} proving={phase === 'proving'} baseline={base ? { name: first.name, ...base } : undefined} />}
+                : <ResultPanel solution={solved} stale={busy && solved != null} proving={phase === 'proving'} trace={phase === 'done' ? solved?.trace ?? [] : trace} baseline={base ? { name: first.name, ...base } : undefined} />}
               {floor && <Inspector floor={floor} solution={solved} selected={selected} banned={banned} onToggleBan={toggleBan} />}
             </div>
             {floor && <Assistant floor={floor} rules={rules} objective={objective} log={book.list.filter(s => s.ask)} active={current.id} onApply={applyAssist} onSelect={pick} />}

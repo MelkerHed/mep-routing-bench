@@ -2,14 +2,17 @@
 
 uvicorn app.api.main:app --port 8000   (from the repo root; serves app/web/dist too once it is built)
 """
+import asyncio
 import json
+import queue
+import threading
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
 import networkx as nx
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import Response
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -59,26 +62,11 @@ def params(req: SolveRequest) -> dict:
     return {**f, **r, "banned_edges": [list(e) for e in r["banned_edges"]]}
 
 
-@lru_cache(maxsize=64)
-def _solve(key: str) -> dict:
-    req = SolveRequest.model_validate_json(key)
-    p = params(req)
-    try:  # the heuristic sizes for build cost only, and gives up (raises) when rules disconnect the floor
-        h = heuristic(p) if req.objective == "build" else None
-    except (ValueError, LookupError, nx.NetworkXException):
-        h = None
-    if not req.proof:
-        if not h or not h["design"]:
-            return {"status": "pending", "design": None, "message": "The quick heuristic found nothing; waiting for the solver."}
-        r = {**h, "status": "Heuristic", "bound_usd": None}
-    else:
-        try:
-            r = solve(p, objective=req.objective, time_limit=req.time_limit, start=h["design"] if h and h["design"] else None)
-        except Exception as e:  # a rule set the tree heuristic cannot satisfy reaches here too
-            raise HTTPException(500, f"solver failed: {e}") from e
-    if not r["design"]:
-        return {"status": "infeasible" if r["status"] == "Infeasible" else r["status"], "design": None,
-                "message": "No radial design meets these rules. Relax a voltage-drop limit or allow an excluded tray run."}
+CACHE: dict[str, dict] = {}  # request JSON -> result. A dict, not lru_cache, so a streamed solve fills it too.
+
+
+def package(p: dict, req: SolveRequest, r: dict, h: dict | None, trace: list) -> dict:
+    """A design as the app shows it: checked by the verifier, with its schedule, loads and bill of materials."""
     check = verify(p, r["design"])
     rows = design_rows(p, r["design"])
     drop_at = {row["to"]: row["drop_from_riser_pct"] for row in rows}
@@ -97,7 +85,57 @@ def _solve(key: str) -> dict:
             "gap_pct": None if gap is None else round(gap, 3), "solver_seconds": round(r["solver_seconds"], 2),
             "heuristic_cost_usd": h["cost_usd"] if h else None, "verify": check,
             "rows": [{k: (round(v, 3) if isinstance(v, float) else v) for k, v in row.items()} for row in rows],
-            "loads": loads, "bom": bom, "cable_m": round(sum(row["length_m"] for row in rows), 1), "design": r["design"]}
+            "loads": loads, "bom": bom, "cable_m": round(sum(row["length_m"] for row in rows), 1), "design": r["design"],
+            "trace": trace}
+
+
+def _solve(key: str, progress=None) -> dict:
+    """progress(event) hears each design the solver finds and each bound sample; True from it stops the solve.
+    Every proved result keeps its trace ([seconds, cost, bound] samples), so a cached answer can still show the solve."""
+    if key in CACHE:
+        return CACHE[key]
+    req = SolveRequest.model_validate_json(key)
+    p = params(req)
+    try:  # the heuristic sizes for build cost only, and gives up (raises) when rules disconnect the floor
+        h = heuristic(p) if req.objective == "build" else None
+    except (ValueError, LookupError, nx.NetworkXException):
+        h = None
+    trace: list = []
+    stopped = False
+    if not req.proof:
+        if not h or not h["design"]:
+            return {"status": "pending", "design": None, "message": "The quick heuristic found nothing; waiting for the solver."}
+        r = {**h, "status": "Heuristic", "bound_usd": None}
+    else:
+        if progress and h and h["design"]:
+            progress({"type": "design", "solution": package(p, req, {**h, "status": "Heuristic", "bound_usd": None}, h, [])})
+
+        def hear(e: dict) -> bool:
+            nonlocal stopped
+            trace.append([e["seconds"], e["cost_usd"], e["bound_usd"]])
+            if progress:
+                found = "design" in e and package(p, req, {**e, "status": "Improving", "solver_seconds": e["seconds"]}, h, [])
+                stopped = bool(progress({"type": "design", "solution": found} if found else {"type": "bound", "point": trace[-1]}))
+            return stopped
+
+        try:
+            r = solve(p, objective=req.objective, time_limit=req.time_limit, start=h["design"] if h and h["design"] else None,
+                      progress=hear)
+        except Exception as e:  # a rule set the tree heuristic cannot satisfy reaches here too
+            raise HTTPException(500, f"solver failed: {e}") from e
+    if stopped:
+        return {"status": "stopped", "design": None, "message": "The solve was stopped."}
+    if not r["design"]:
+        out = {"status": "infeasible" if r["status"] == "Infeasible" else r["status"], "design": None,
+               "message": "No radial design meets these rules. Relax a voltage-drop limit or allow an excluded tray run."}
+    else:
+        if trace:  # close the trace on the final answer, so the chart ends where the result does
+            trace.append([round(r["solver_seconds"], 2), r["cost_usd"], r.get("bound_usd")])
+        out = package(p, req, r, h, trace)
+    if len(CACHE) >= 64:
+        CACHE.pop(next(iter(CACHE)))
+    CACHE[key] = out
+    return out
 
 
 app = FastAPI(title="Cable design API", version="0.1.0")
@@ -122,6 +160,44 @@ def get_floor(fid: str) -> dict:
 def post_solve(req: SolveRequest) -> dict:
     params(req)  # validate before the cache so a bad edge is a 422, never a cached error
     return _solve(req.model_dump_json())
+
+
+@app.post("/api/solve/stream")
+async def post_solve_stream(req: SolveRequest, request: Request) -> StreamingResponse:
+    """The same solve as /api/solve, told as it happens. One JSON object per line: {"type": "design", "solution"} for
+    the heuristic and for each cheaper design, {"type": "bound", "point": [seconds, cost, bound]} about ten times a
+    second, then {"type": "done", "solution"}. Closing the connection stops the solver."""
+    params(req)
+    key = req.model_dump_json()
+
+    async def events():
+        if key in CACHE:
+            yield json.dumps({"type": "done", "solution": CACHE[key]}) + "\n"
+            return
+        q: queue.SimpleQueue = queue.SimpleQueue()
+        gone = threading.Event()
+
+        def work():
+            try:
+                q.put({"type": "done", "solution": _solve(key, lambda e: q.put(e) or gone.is_set())})
+            except Exception as e:
+                q.put({"type": "error", "detail": str(getattr(e, "detail", e))})
+
+        threading.Thread(target=work, daemon=True).start()
+        try:
+            while not await request.is_disconnected():
+                try:
+                    e = q.get_nowait()
+                except queue.Empty:
+                    await asyncio.sleep(0.03)
+                    continue
+                yield json.dumps(e) + "\n"
+                if e["type"] in ("done", "error"):
+                    return
+        finally:
+            gone.set()
+
+    return StreamingResponse(events(), media_type="application/x-ndjson", headers={"X-Accel-Buffering": "no"})
 
 
 @app.post("/api/ifc")
