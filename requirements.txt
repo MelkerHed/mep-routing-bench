@@ -6,3 +6,5 @@ pytest
 sympy
 pandas
 ifcopenshell
+matplotlib
+tabulate

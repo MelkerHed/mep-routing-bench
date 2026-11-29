@@ -4,3 +4,6 @@ __pycache__/
 paper/_build/
 paper/.quarto/
 notes/
+report/report_files/
+report/report.html
+report/.quarto/

@@ -1,0 +1,24 @@
+:root { --ink:#1d2430; --muted:#5b6575; --rule:#d9dee6; --accent:#2f5d8a; --bg:#ffffff; }
+body { background:var(--bg); color:var(--ink); font-family: "Source Serif 4", Georgia, serif; font-size: 11pt; line-height: 1.5; max-width: 760px; margin: 0 auto; padding: 24px 16px; }
+h1,h2,h3,.title,.subtitle { font-family: "Inter", "Helvetica Neue", Arial, sans-serif; color: var(--ink); }
+h1.title { font-size: 22pt; line-height: 1.2; margin-bottom: 4px; }
+p.subtitle { font-size: 12pt; color: var(--muted); margin-top: 0; }
+h1 { font-size: 15pt; margin-top: 1.6em; border-bottom: 1px solid var(--rule); padding-bottom: 3px; }
+h2 { font-size: 12.5pt; margin-top: 1.3em; }
+.abstract { background:#f4f6f9; padding: 10px 14px; border-left: 3px solid var(--accent); font-size: 10.5pt; }
+.abstract-title { font-family: Inter, Arial, sans-serif; font-weight: 600; }
+a { color: var(--accent); text-decoration: none; }
+table { border-collapse: collapse; font-family: Inter, Arial, sans-serif; font-size: 9pt; margin: 8px 0; width: 100%; }
+th, td { border-bottom: 1px solid var(--rule); padding: 4px 6px; text-align: left; vertical-align: top; }
+thead th { border-bottom: 1.5px solid var(--ink); }
+caption, .table-caption, figcaption { font-family: Inter, Arial, sans-serif; font-size: 9pt; color: var(--muted); text-align: left; caption-side: top; }
+img { max-width: 100%; }
+.csl-entry { font-size: 9.5pt; margin-bottom: 4px; }
+.csl-left-margin { float:left; width: 2.6em; } .csl-right-inline { margin-left: 2.8em; }
+.quarto-title-meta, .quarto-title-meta-heading { font-family: Inter, Arial, sans-serif; font-size: 9.5pt; color: var(--muted); }
+@media print { body { max-width: none; padding: 0; } h1 { break-after: avoid; } table, figure { break-inside: avoid; } }
+caption, figcaption, .quarto-float-caption, .figure-caption, .table-caption { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; text-align: left !important; display: block; }
+.cell-output-display, .quarto-float, figure, .table-responsive { overflow: visible !important; max-width: 100%; }
+th, td { white-space: normal; }
+figure { margin: 1em 0 !important; }
+@media print { body, main, #quarto-content, .page-columns { max-width: 100% !important; width: auto !important; } }

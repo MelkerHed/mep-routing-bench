@@ -1,5 +1,7 @@
 # MEP routing benchmark
 
+**Technical report:** [report/report.pdf](report/report.pdf) (11 pages, 51 references). Built from `report/report.qmd` with `quarto render report/report.qmd`; every table is computed from this code or read from `experiments/`.
+
 A one-floor practice benchmark for automated electrical feeder routing and sizing. It compares three methods on the same golden cases:
 
 | Method | What it does | File |

@@ -1,0 +1,290 @@
+---
+title: "Let the AI read, let the solver decide, let a checker verify"
+subtitle: "A benchmark for cable routing and sizing in buildings, with proven optima, an independent verifier and two ways to use a language model"
+author: "Melker Hedlund"
+date: 2026-11-29
+abstract: |
+  Electrical design for a building floor asks two coupled questions: which corridors each feeder cable follows, and how thick each cable is. Longer routes need thicker cable to stay inside the voltage-drop limits of IEC 60364-5-52, so routing and sizing cannot be settled one after the other without losing money or breaking the code. We write the joint problem as a mixed-integer linear program, prove that it cannot create circulating currents and that its big-M constant is the smallest valid one, and solve it to a proven optimum with the open-source solver HiGHS. On this exact baseline we compare two uses of a large language model. When the model draws the design itself, one of three designs is legal; the other two are cheaper than the proven optimum because they break the drop limit. When the model only transcribes the written rules and a solver does the design, all three designs are legal and optimal, at a fifth of the AI cost. An independent verifier checks every answer and caught one real bug in our own solver. A single exact model stops scaling at about 48 rooms. A fast routing heuristic followed by exact sizing and a warm-started solver gives every floor up to 200 rooms a verified design within seconds, together with a proven bound on how far it can be from the best possible design: 0 % at 24 rooms, 1.7 % at 48 and 14.7 % at 200.
+format:
+  html:
+    html-math-method: mathjax
+    embed-resources: true
+    number-sections: true
+    toc: false
+    theme: none
+    css: report.css
+bibliography: references.bib
+csl: ieee.csl
+link-citations: true
+execute:
+  echo: false
+  warning: false
+---
+
+```{python}
+#| include: false
+import json, sys
+from pathlib import Path
+sys.path.insert(0, "..")
+import pandas as pd
+from baselines.exact_milp import solve, CUTS
+from bench.data import cases, params
+from bench.verify import verify
+solve(params(cases()[0]["truth"]))  # HiGHS prints a banner once per process; keep it out of the output
+from IPython.display import Markdown
+def md(df):
+    return Markdown(df.to_markdown(index=False, disable_numparse=True).replace("$", r"\$").replace("*", r"\*"))
+```
+
+**Code and data:** [github.com/MelkerHed/mep-routing-bench](https://github.com/MelkerHed/mep-routing-bench). Every table in this report is computed from that code or read from its saved results when the report is built. All prices and loads are illustrative demo data, not a real project.
+
+# Introduction
+
+A typical office floor has dozens of rooms, each with a lighting or power load, fed from one electrical riser. A designer chooses a route for every feeder through the ceiling void above the corridors and a conductor size for every cable segment. Thicker copper costs more. Thinner copper drops more voltage, and IEC 60364-5-52 recommends that the drop from the origin of the installation stay below 3 % for lighting and 5 % for other loads [@iec60364_5_52; @etoolsbox_g521]. A route that saves corridor length can therefore force a thicker cable, and a route that shares a trunk with other rooms carries more current. The routing and the sizing are one decision.
+
+In utility distribution networks this joint problem is well studied [@tram1988; @franco2012; @waswa2023; @cortes2025], and offshore wind farms solve a close relative with mixed-integer programming [@fischetti2018; @perezrua2019]. In building services, automation has mostly meant geometric path-finding: a shortest or clash-free path for each pipe, duct or cable, with sizing checked afterwards [@blokland2023; @choi2022; @yan2025]. At the same time, large language models (LLMs) are being pushed into engineering design, both as modelling assistants for solvers [@optimus2024; @orlm2025] and as end-to-end designers [@jiang2025; @ple2026]. Whether an LLM should *design* a cable network or only *describe* it to a solver is an open, practical question, and it needs a ground truth to answer.
+
+This report builds that ground truth for a small but realistic version of the building problem and uses it to test both roles. Its contributions are:
+
+1. **A joint routing and sizing model with proofs.** A mixed-integer linear program in which splitting the current by cable size keeps the IEC voltage drop linear. We prove that the voltage-drop potential alone rules out circulating current, the same mechanism as the Miller–Tucker–Zemlin constraints [@mtz1960], and that the big-M constant cannot be smaller. Three valid inequalities cut the LP relaxation gap from about 50 % to about 8 %.
+2. **An independent verifier** that rebuilds every design as a graph and checks it against the rules, sharing only the physics formulas with the solver.
+3. **A first comparison of two LLM roles** on the same floor, scored by the verifier against the proven optimum.
+4. **An honest account of scaling**: one stronger formulation that does *not* help on large floors, and a heuristic-plus-bound method that does.
+
+# Related work
+
+## Conductor sizing and feeder routing in distribution networks
+
+Choosing a conductor for each feeder segment, under voltage limits and with the cost of losses in the objective, goes back at least to Tram and Wall [@tram1988]. Franco et al. wrote conductor selection and reconductoring as a mixed-integer *linear* program on a linearised power flow, which guarantees convergence to optimality with standard software [@franco2012]. Later work combines conductor choice with network reconfiguration [@gallego2023], and a recent review lists the many heuristic and exact methods and the new difficulties that distributed generation brings [@waswa2023]. Bosisio et al. route urban medium-voltage feeders with a mixed-integer program that includes losses through a piecewise-linear approximation [@bosisio2020].
+
+The closest work to ours is by Cortés-Caicedo et al., who solve *joint* feeder routing and conductor sizing for rural three-phase networks. Their exact formulation is a non-convex mixed-integer *nonlinear* program solved with BONMIN on 10- and 30-node feeders, where it beats spanning-tree and metaheuristic baselines by up to 14.6 % in annualised cost [@cortes2025]. Their follow-up pairs a metaheuristic for the topology with the exact model for the sizes and reaches 110 nodes [@cortes2026], which is the same split as our heuristic in @sec-heuristic. Our setting differs in three ways. A building's low-voltage feeders are short, so the first-order IEC drop formula is accurate and the model stays linear. Routes are restricted to a corridor graph with optional waypoints, which makes the routing a Steiner problem rather than a spanning tree. And we use the model as a benchmark, not only as a design tool.
+
+Every such model must keep the network radial. Lavorato et al. showed how to impose radiality in distribution optimisation [@lavorato2012], and Wang et al. showed that the common spanning-tree constraints can fail and recommend a single-commodity flow formulation instead [@wang2020radial]. Our model is a single-commodity flow model in which the voltage-drop variable plays the role of the anti-cycle potential.
+
+## Cable routing in wind farms
+
+Offshore wind farms connect turbines to a substation through a tree of cables of several types with different capacities and prices. Fischetti and Pisinger solve this with a mixed-integer linear program that also charges for power losses, using both exact and matheuristic methods on real instances [@fischetti2018]. Cazzaro et al. compare five metaheuristics and a fast construction heuristic for the same problem and find variable neighbourhood search best [@cazzaro2020]. A review of the field concludes that MILP is the best way to tackle cable layout [@perezrua2019]. Our problem is the indoor cousin: capacities and prices per cable size, a tree from one source, and a cost of losses, plus a voltage-drop limit per room.
+
+## Network design formulations and heuristics
+
+Choosing which arcs to build and how much flow they carry is *fixed-charge network design*. Its LP relaxations are known to be weak, because a fraction of an arc's cost can carry its full flow, and disaggregating the flow by destination gives much stronger bounds at the cost of many more variables [@magnanti1984; @balakrishnan1989]. For capacitated variants the bound strength and size of such reformulations, and the relaxations used to solve them, have been studied in depth [@crainic2001; @frangioni2009]. We test this classic idea in @sec-scaling and find that, on our floors, the stronger bound does not pay for the larger model.
+
+Without the sizing, connecting all rooms to the riser at least cost is the Steiner tree problem in graphs. The shortest-path heuristic of Takahashi and Matsuyama grows a tree by repeatedly joining the nearest terminal and has a worst-case ratio below 2 [@takahashi1980; @voss1992]; LP-based methods give better guarantees [@byrka2013]. Once a good design is known, a MIP solver can improve it with neighbourhood searches such as local branching [@fischetti2003] or RINS [@danna2005]. We use HiGHS as the solver [@huangfu2018].
+
+## Automated routing in building services
+
+Automatic routing of pipes, ducts and cables has a large literature, mostly from ships and plants. A recent survey identifies model representation and optimisation complexity as the main barriers to full-scale automatic routing [@blokland2023]. In buildings, Choi et al. adapt A\* path-finding to MEP paths [@choi2022], and Yan et al. describe a Revit plug-in that routes cables by shortest path and checks tray fill against Chinese standards on a 170,000 m² project [@yan2025]. These tools find good *paths*; to our knowledge none chooses routes and sizes jointly with a proof of optimality.
+
+## Language models and optimisation
+
+The NL4Opt competition asked models to turn word problems into linear programs [@nl4opt2022]. Since then, LLM agents such as OptiMUS [@optimus2024] and Chain-of-Experts [@xiao2024coe], and fine-tuned models such as ORLM [@orlm2025], write and debug solver code from natural-language descriptions. New benchmarks move from textbook problems towards industrial-size models [@miplibnl2026], and EquivaMap checks whether two formulations are equivalent [@equivamap2025]. OptiGuide uses an LLM to answer what-if questions about a supply-chain optimiser without replacing it [@optiguide2023], and Wasserkrug et al. set out a research agenda for such decision-optimisation copilots [@wasserkrug2024].
+
+Other work asks the LLM to *be* the optimiser. OPRO lets the model propose solutions iteratively from its own scored history [@opro2024], and Jiang et al. fine-tune a 7B model to map problem text directly to solutions of seven NP-hard problems, with average optimality gaps of 1 to 8 % [@jiang2025]. For physical engineering, the PLE benchmark gives frontier agents realistic deliverables, including a low-voltage cable-sizing task with 32 circuits under ampacity and voltage-drop limits; the best configuration scores 50.6 % [@ple2026]. LLMs are also used to check BIM models against codes [@madireddy2025; @li2026mep].
+
+Two findings shape our design. First, LLMs are poor at verifying their own reasoning without an external check, and sometimes get worse when they try [@huang2024; @stechly2025]. Second, pairing an LLM with an external solver or interpreter, and with sound external critics, works much better than the LLM alone [@pal2023; @kambhampati2024]. Feedback loops such as Self-Refine and Reflexion help most when the feedback is grounded [@selfrefine2023; @reflexion2023]. Our agent therefore gets its feedback from the independent verifier, never from itself.
+
+**Gap.** There is exact work on joint routing and sizing for utility networks and wind farms, path-finding work for buildings, and LLM work on optimisation modelling. We found no benchmark that scores LLM-produced *building* electrical designs against a proven optimum with an independent checker. This report is a small first step towards one.
+
+# Physics {#sec-physics}
+
+A balanced three-phase load of power $P$ at line voltage $U$ and power factor $\cos\varphi$ draws the current $I = P / (\sqrt3\, U \cos\varphi)$. IEC 60364-5-52 Annex G gives the drop on one cable of length $L$ and cross-section $S$ [@iec60364_5_52; @eig_voltage_drop]:
+
+$$
+u = \left(\rho_1 \frac{L}{S}\cos\varphi + \lambda L \sin\varphi\right) I,
+\qquad \Delta u\,[\%] = 100\,\frac{u}{U_0},
+$$ {#eq-iec}
+
+with $U_0 = U/\sqrt3$, reactance $\lambda = 0.08$ mΩ/m, and $\rho_1 = 1.25\,\rho_{20}$, the resistivity of copper at about 84 °C, between the limits of PVC and XLPE insulation. We use the tabulated conductor resistance of IEC 60228 in place of $\rho_{20}/S$ [@iec60228]. @eq-iec is the first-order term of the exact phasor relation; for our cables the neglected term changes the drop by far less than 1 %, and the SymPy derivation in the repository checks each step. The drop at a room is the sum of the drops on the cables of its path, and it is linear in each cable's current. That linearity is what the model below exploits.
+
+# The model {#sec-model}
+
+The floor is a graph $G = (N, E)$ of corridor segments with riser $r$ and rooms $K \subset N$. Arcs $A$ are both directions of each allowed segment, minus arcs into $r$ and out of rooms. For arc $a$ of length $L_a$ and cable size $s$ with price $c_s$ per metre (cable plus installation), rating $\bar I_s$ and drop $k_{as}$ per ampere from @eq-iec, the decisions are a binary $y_{as}$ (lay size $s$ on $a$), a current $f_{as} \ge 0$, and a drop potential $u_v \in [0, M]$ with $u_r = 0$. Room $v$ draws $d_v$ and may drop at most $\Delta_v$; $M = \max_v \Delta_v$.
+
+$$
+\begin{aligned}
+\min \quad & \textstyle\sum_{a,s} L_a\, c_s\, y_{as} \\
+\text{s.t.} \quad & \textstyle\sum_{a \in \delta^-(v),s} f_{as} - \sum_{a \in \delta^+(v),s} f_{as} = d_v && v \ne r \quad \text{(Kirchhoff)}\\
+& f_{as} \le \bar I_s\, y_{as} && \text{(ampacity)}\\
+& \textstyle\sum_{a \in \delta^-(v),s} y_{as} \le 1 && v \ne r \quad \text{(one feeder)}\\
+& u_j \ge u_i + \textstyle\sum_s k_{as} f_{as} - M\bigl(1 - \sum_s y_{as}\bigr) && a = (i,j) \quad \text{(drop adds up)}\\
+& u_v \le \Delta_v && v \in K \quad \text{(IEC limit)}
+\end{aligned}
+$$
+
+Giving each size its own current variable is the key choice: with one current per arc, the drop would be the product of a binary and a continuous variable. Banned corridors and minimum sizes only remove arcs or sizes, so a rule can only make the optimum dearer; a test checks this.
+
+**Proposition 1 (no circulating current).** In every feasible solution, every directed cycle of laid cables carries zero current. *Proof.* On each arc of the cycle the big-M term vanishes, so $u_{i+1} - u_i \ge \sum_s k_{as} f_{as}$. Summing around the cycle, the left side telescopes to 0, while every $k_{as} > 0$ because every cable has resistance. So every current on the cycle is zero. $\square$
+
+With one feeder per node, the cables that carry current therefore form a tree from the riser that reaches every room, and the potential $u_v$ bounds the true drop from above. Radiality comes from the physics at no extra cost, as the Miller–Tucker–Zemlin potentials do for subtours [@mtz1960].
+
+**Proposition 2 (smallest valid big-M).** For an arc with no cable, the drop constraint holds for every $u_i, u_j \in [0, M]$, and no smaller constant has this property. *Proof.* With no cable the current is zero and the constraint reads $u_j - u_i + M \ge 0$, whose minimum over the box is 0 at $u_i = M, u_j = 0$. Any $M - \delta$ gives $-\delta < 0$ there. $\square$
+
+**Valid inequalities.** Three inequalities hold for every optimal design and cut off fractional points: the current on any arc is at most the total demand, $f_{as} \le \min(\bar I_s, D)\,y_{as}$; every room has *exactly* one feeder; and a cable may leave a waypoint only if one enters it. @tbl-lp shows their effect on the LP relaxation, together with the multi-commodity extension of @sec-scaling.
+
+```{python}
+#| label: tbl-lp
+#| tbl-cap: "LP relaxation gap $(Z^* - Z_{LP})/Z^*$ on the test floor. Lower is stronger. The optimum $Z^*$ is the same in every column."
+rows = []
+for c in cases():
+    p = params(c["truth"])
+    z = solve(p)["cost_usd"]
+    row = {"case": c["id"], "Z* ($)": f"{z:,.0f}"}
+    for name, cuts in [("no cuts", frozenset()), ("one feeder per room only", frozenset({"room"})),
+                       ("all three", CUTS), ("all three + one flow per room", CUTS | {"mc"})]:
+        lp = solve(p, relax=True, cuts=cuts)["cost_usd"]
+        row[name] = f"{100 * (z - lp) / z:.1f} %"
+    rows.append(row)
+md(pd.DataFrame(rows))
+```
+
+The "one feeder per room" equality does most of the work. Without it, the relaxation can feed a room through a tenth of a cable that still carries the room's full current.
+
+# Methods compared {#sec-methods}
+
+**Exact solver.** HiGHS solves the model with the relative MIP gap set to zero, so "optimal" means proven optimal, and its dual bound is reported as a certified lower bound [@huangfu2018].
+
+**Pure LLM.** The model receives the floor graph, the room data sheet and the written playbook (limits, banned corridors, minimum size) and returns a list of cables with sizes.
+
+**Agent + solver.** The model only *transcribes* the room data sheet and playbook into a fixed JSON schema: loads, categories, banned corridors, limits. The exact solver designs. If the verifier or a schema check rejects the result, its error messages go back to the model, up to three attempts. This is the LLM-Modulo pattern [@kambhampati2024] with the solver as the generator and the verifier as the critic.
+
+**Verifier.** Every answer, from every method, goes to `bench/verify.py`. It rebuilds the design as a graph and checks that it is a tree from the riser, that every room is reached, that no cable exceeds its rating or uses a banned corridor, and that no room exceeds its drop limit. It shares only the physics formulas with the solver. During development it caught one real solver bug: limits were compared in volts instead of percent, which made the clash case look \$90 cheaper than any legal design.
+
+**Heuristic + bound** (for large floors, @sec-heuristic). Build two candidate trees and keep the cheaper legal one: every room by its shortest path, which keeps drops low; and a shared-trunk Steiner tree grown by the Takahashi–Matsuyama rule [@takahashi1980], restricted so that no trunk carries more current than the thickest cable allows. On a fixed tree only the sizes remain, so the exact model sizes it in seconds. The full model is then warm-started from this design with a time limit; whatever it ends with, its dual bound gives a proven ceiling on the remaining gap.
+
+# Experiments
+
+The test floor has 12 rooms on two corridors, with three cases: *base*; *clash*, in which corridor S3–S4 is banned; and *strict*, with tighter drop limits. Generated floors of 12 to 200 rooms use a spine corridor with branches, two rooms per branch node and the same room mix (`benchmark_data/scale.py`). All runs used HiGHS 1.16 with default threading in a cloud container.
+
+## What the rules cost
+
+A MILP's dual values do not price a rule reliably, because the optimum moves in steps when a cable changes size [@wolsey1998]. We price each rule by solving again with that rule changed (@tbl-rules). Each solve takes about 0.1 s.
+
+```{python}
+#| label: tbl-rules
+#| tbl-cap: "Price of each rule on the base case: the change in the proven optimum when one rule is changed."
+base = cases()[0]["truth"]
+variants = [("corridor S3–S4 banned", {"banned_edges": [["S3", "S4"]]}),
+            ("lighting limit 3 % → 2 %", {"vdrop_pct": {"lighting": 2.0, "power": 5.0}}),
+            ("lighting limit 3 % → 1 %", {"vdrop_pct": {"lighting": 1.0, "power": 5.0}}),
+            ("power limit 5 % → 4 %", {"vdrop_pct": {"lighting": 3.0, "power": 4.0}}),
+            ("power limit 5 % → 3 %", {"vdrop_pct": {"lighting": 3.0, "power": 3.0}}),
+            ("minimum size 6 mm²", {"min_size_mm2": 6})]
+z0 = solve(params(base))["cost_usd"]
+md(pd.DataFrame([{"rule": n, "price ($)": f"{solve(params(base | ch))['cost_usd'] - z0:+,.0f}"} for n, ch in variants]))
+```
+
+The banned corridor is by far the most expensive rule, and the power limit has slack down to 4 %. This is the table a designer needs when a client asks for a stricter limit than the standard.
+
+## Cheapest to build is not cheapest to own
+
+Adding the present value of 25 years of Joule losses, $3I^2R$ at an illustrative \$0.12/kWh, 3,000 full-loss hours a year and a 5 % discount rate, gives a convex quadratic objective. We under-estimate it with 32 tangent lines, so the solver returns a proven lower bound, while the verifier prices the found design exactly. IEC 60287-3-2 gives the full economic sizing method, including load growth [@iec60287_3_2]; Fischetti and Pisinger include losses in the same spirit for wind farms [@fischetti2018].
+
+```{python}
+#| label: tbl-life
+#| tbl-cap: "A = cheapest to build, B = cheapest to own; both checked by the verifier. Lifetime cost = build cost + present value of 25 years of losses. Bound gap = distance of B from the solver's proven lower bound."
+rows = []
+for c in cases():
+    p = params(c["truth"])
+    b = verify(p, solve(p)["design"])
+    r = solve(p, objective="lifetime")
+    l = verify(p, r["design"])
+    assert b["errors"] == [] and l["errors"] == []
+    rows.append({"case": c["id"], "A: build ($)": f"{b['cost_usd']:,.0f}", "A: lifetime ($)": f"{b['lifetime_usd']:,.0f}",
+                 "B: build ($)": f"{l['cost_usd']:,.0f}", "B: lifetime ($)": f"{l['lifetime_usd']:,.0f}",
+                 "bound gap": f"{100 * (l['lifetime_usd'] - r['bound_usd']) / l['lifetime_usd']:.2f} %"})
+md(pd.DataFrame(rows))
+```
+
+In every case the cheapest design to build is the dearest to own. In the base case about \$1,200 more copper cuts the 25-year cost by about 44 % and pays back in about three years. This is a trade-off an engineer can state but cannot easily optimise by hand across a whole tree.
+
+## Scaling a single exact model {#sec-scaling}
+
+```{python}
+#| label: tbl-scale
+#| tbl-cap: "One exact model per floor, 10-minute limit. Gap = (best design − proven bound) / best design. '–' means no design was found."
+res = pd.DataFrame(json.loads(Path("../experiments/scaling.json").read_text()))
+res = res[res.cuts != "no cuts"]
+def cell(r):
+    if r.cost_usd != r.cost_usd or r.cost_usd is None: return "–"
+    return f"proven, {r.seconds:.1f} s" if r.status == "Optimal" else f"{r.gap_pct:.2f} % gap"
+res["result"] = res.apply(cell, axis=1)
+md(res.pivot(index="rooms", columns="cuts", values="result")[["all three", "one flow per room"]].rename(
+    columns={"all three": "three inequalities", "one flow per room": "+ one flow per room"}).reset_index())
+```
+
+Solve time grows much faster than the floor: 0.7 s at 12 rooms, 10 s at 24, no proof in 10 minutes at 48, and no design at all at 100 and 200 rooms (@tbl-scale). We then added the classic multi-commodity strengthening: every room gets its own flow $g^k_a \le d_k\, y_a$, so a fraction of a cable can carry only that fraction of each room's current [@magnanti1984; @balakrishnan1989]. On the test floor it cuts the clash case's LP gap from 25 % to 5 % (@tbl-lp) with the same optimum. On the generated floors it *loses*: 37 s instead of 10 s at 24 rooms, and a larger remaining gap at 48 rooms, because the model is $|K|$ times larger and each node of the search costs more. A stronger formulation is not enough on its own here, which agrees with the general advice that reformulation strength must be weighed against size [@frangioni2009].
+
+## Heuristic plus proven bound {#sec-heuristic}
+
+```{python}
+#| label: tbl-heur
+#| tbl-cap: "Heuristic design in seconds, then the warm-started solver for 10 minutes. The proven gap is (best design − dual bound) / best design. Every design passed the verifier."
+h = pd.DataFrame(json.loads(Path("../experiments/heuristic.json").read_text()))
+t = pd.DataFrame({"rooms": h.rooms, "heuristic ($)": h.heuristic_usd.map("{:,.0f}".format),
+                  "time (s)": h.heuristic_seconds, "after solver ($)": h.warm_usd.map("{:,.0f}".format),
+                  "proven bound ($)": h.bound_usd.map("{:,.0f}".format), "proven gap": h.best_gap_pct.map("{:.1f} %".format),
+                  "verifier errors": h.verifier_errors})
+md(t)
+```
+
+```{python}
+#| label: fig-heur
+#| fig-cap: "Best verified design against the proven lower bound on every generated floor. The best possible design costs somewhere between the two bars of each pair. Before this method, the exact model found no design at all for 100 and 200 rooms."
+import matplotlib.pyplot as plt
+fig, ax = plt.subplots(figsize=(7.2, 3.2), dpi=150)
+x = range(len(h))
+best = [min(a, b) for a, b in zip(h.heuristic_usd, h.warm_usd)]
+ax.bar([i - 0.2 for i in x], [b / 1000 for b in best], 0.38, color="#2f5d8a", label="best verified design")
+ax.bar([i + 0.2 for i in x], [b / 1000 for b in h.bound_usd], 0.38, color="#c9d6e3", label="proven lower bound")
+for i, g in zip(x, h.best_gap_pct):
+    ax.text(i, best[i] / 1000 + 1.2, f"{g:.1f} %", ha="center", fontsize=8)
+ax.set_xticks(list(x), [f"{r} rooms" for r in h.rooms])
+ax.set_ylabel("cable cost (k$)")
+ax.spines[["top", "right"]].set_visible(False)
+ax.legend(frameon=False, fontsize=8, loc="upper left")
+plt.tight_layout()
+plt.show()
+```
+
+Every floor now gets a legal, verified design within 9 seconds, and the solver proves how much money can at most be left on the table (@tbl-heur, @fig-heur). On 12 rooms the heuristic alone is already optimal. On 24 rooms the warm-started solver improves it by 6 % and proves optimality. At 200 rooms the gap ceiling is 14.7 %. That is a ceiling, not the true gap: the dual bound of a fixed-charge model at this size is probably loose, so the design is likely closer to the optimum than the number says. The same split, a fast topology method followed by exact sizing, is what Cortés-Caicedo et al. found necessary for larger rural networks [@cortes2026].
+
+## Two roles for a language model
+
+```{python}
+#| label: tbl-llm
+#| tbl-cap: "LLM methods on the test floor, one run per case, scored by the verifier against the proven optimum Z*. Source: experiments/llm_baselines.json."
+md(pd.DataFrame([
+    ["base", "legal, at Z* ($1,825)", "legal, at Z* ($1,825)"],
+    ["clash", "illegal: 2 rooms over the 3 % limit; $54 below Z*", "legal, at Z* ($2,748)"],
+    ["strict", "illegal: 2 rooms over the 2 % limit; $21 below Z*", "legal, at Z* ($2,055)"],
+    ["legal designs", "1 of 3", "3 of 3"],
+    ["AI cost, all three cases", "$0.168", "$0.035"],
+], columns=["case", "pure LLM", "agent + solver"]))
+```
+
+Both methods used the same current Claude model at default settings (`bench/llm.py`). The pure LLM found the optimum on the base case. On the two harder cases it drew designs *cheaper* than the proven optimum. That is not a better design: no legal design can be cheaper than $Z^*$, and the verifier shows that both broke the voltage-drop limit to save copper. The agent transcribed all three cases correctly on its first attempt, so the solver returned the optimum each time, at about a fifth of the AI cost because the model writes a short JSON instead of a full design. These numbers match the wider findings that LLMs are unreliable as stand-alone solvers of constrained problems [@stechly2025; @kambhampati2024; @ple2026] and good at translating problems for solvers [@optimus2024; @orlm2025]. With three cases and one run each, they are an illustration, not a statistical result.
+
+# Limitations
+
+1. **Small LLM sample.** Three cases, one run each, one model. The direction of the result is clear, but rates need at least ten runs per case and several models.
+2. **Synthetic floors and illustrative data.** Prices, loads and the corridor graph are demo data. Real buildings bring shafts, trays with fill limits, several risers and floors.
+3. **Simplified physics.** One temperature factor (1.25) for every cable; no derating for grouping or ambient temperature; no short-circuit or protective-device coordination; drops counted from the riser, not from the origin of the installation. Each of these changes which designs are legal, so the optimum here is optimal for the model, not for the building.
+4. **Shared formulas.** The verifier shares the drop and loss formulas with the solver. Hand calculations in the tests guard those formulas, but an error in them would move both sides together.
+5. **One solver, one machine.** Times are for HiGHS on one cloud container; a commercial solver or parallel run would move the scaling wall, not remove it.
+
+# Next steps
+
+1. **Decomposition per panel zone.** Real buildings split naturally into zones fed by different panels. Solving one model per zone and coordinating them is the standard route to scale in distribution planning.
+2. **Better heuristic designs.** Local swaps of tree edges and sizes, or a variable neighbourhood search as in wind farms [@cazzaro2020], and solver-side neighbourhoods such as local branching [@fischetti2003] and RINS [@danna2005].
+3. **A tighter bound at scale.** Cut-set inequalities for the clash structure, or partial disaggregation of the flow for heavy rooms only, to close the 200-room ceiling.
+4. **A real LLM benchmark.** Ten or more runs per case, more models, harder room data sheets with inconsistent units and missing data, and the full ampacity-plus-drop task in the style of PLE [@ple2026].
+5. **Real geometry.** The repository already exports the test floor and a solved design to IFC4; the next step is to import real floors from IFC.
+
+# Conclusion
+
+On this benchmark the division of labour is clear. A language model that reads the room data sheet and playbook, and hands what it read to a solver, produced three legal, optimal designs out of three. A language model that drew the design itself produced one, and its two "cheaper" designs broke the code. An exact model proves the optimum on small floors, a fast heuristic with a proven bound covers floors up to 200 rooms, and an independent verifier stands behind every number. Let the AI read, let the solver decide, let a checker verify.
+
+# References {.unnumbered}
+
+::: {#refs}
+:::
