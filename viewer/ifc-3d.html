@@ -95,7 +95,7 @@ function pick(m) {
   m.material.color.setHex(COL.hot);
   const it = m.userData, label = {Size_mm2: "Size (mm²)", Length_m: "Length (m)", Current_A: "Current (A)", Rating_A: "Rating (A)", VoltageDrop_pct: "Voltage drop (%)", VoltageDropFromRiser_pct: "Drop from riser (%)", Loss_W: "Heat loss (W)", Load_kW: "Load (kW)", LoadCategory: "Load category", VoltageDropLimit_pct: "Drop limit (%)", Voltage_V: "Voltage (V)", PowerFactor: "Power factor"};
   const rows = Object.entries(it.p).map(([k, v]) => `<tr><td>${esc(label[k] || k)}</td><td>${esc(v)}</td></tr>`).join("");
-  panel.innerHTML = `<h2>${esc(it.l ? it.l + " " + it.n : it.n)}</h2><div class="cls">${esc(it.c)} · Pset_MEPBench</div>${rows ? `<table><tbody>${rows}</tbody></table>` : "<p>No properties: a corridor space.</p>"}`;
+  panel.innerHTML = `<h2>${esc(it.l ? it.l + " " + it.n : it.n)}</h2><div class="cls">${esc(it.c)} · MEPBench_Design</div>${rows ? `<table><tbody>${rows}</tbody></table>` : "<p>No properties: a corridor space.</p>"}`;
 }
 const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
 let down = null;

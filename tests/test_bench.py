@@ -110,3 +110,22 @@ def test_heuristic_is_feasible_and_never_beats_the_proven_optimum():
         h = heuristic.run(p)
         assert verify(p, h["design"])["errors"] == []
         assert h["cost_usd"] >= solve(p)["cost_usd"] - 0.01
+
+
+def test_ifc_export_is_schema_valid_and_every_cable_traces_to_the_panel():
+    import ifcopenshell
+    import ifcopenshell.util.system as us
+    import ifcopenshell.validate
+    from benchmark_data.to_ifc import build
+    f = ifcopenshell.open(str(build("base", "build")))
+    log = ifcopenshell.validate.json_logger()
+    ifcopenshell.validate.validate(f, log, express_rules=True)
+    assert log.statements == []
+    board = f.by_type("IfcElectricDistributionBoard")[0]
+    for seg in f.by_type("IfcCableSegment"):
+        e = seg
+        for _ in range(20):
+            if e == board:
+                break
+            (e,) = us.get_connected_from(e, flow_direction="SINK")
+        assert e == board

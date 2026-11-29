@@ -63,6 +63,6 @@ The pure LLM's two "cheaper" designs are cheaper only because they break the vol
 
 ## IFC export and 3D viewer
 
-`benchmark_data/to_ifc.py` writes the test floor and a solved design to IFC4: rooms as `IfcSpace`, the panel as `IfcElectricDistributionBoard`, and each cable run as `IfcCableSegment` with its size, current and voltage drop as properties. Two exports of the base case are in `benchmark_data/ifc/`: the design that is cheapest to build and the one that is cheapest to own. They open in FreeCAD or any IFC viewer.
+`benchmark_data/to_ifc.py` writes the test floor and a solved design to IFC4: rooms as `IfcSpace`, the panel as `IfcElectricDistributionBoard`, and each cable run as `IfcCableSegment` with its size, current and voltage drop as properties. Every cable has ports connected source to sink, and the panel and cables form one electrical `IfcDistributionSystem`, so an IFC tool can trace each room back to the panel. A test checks both files against the IFC4 schema and traces every cable to the panel. Two exports of the base case are in `benchmark_data/ifc/`: the design that is cheapest to build and the one that is cheapest to own. They open in FreeCAD or any IFC viewer.
 
 `viewer/ifc-3d.html` shows the same model in 3D in the browser, and `viewer/floor-viewer.html` shows the wiring on the floor plan. Both are single files: download one and open it, or view it through [htmlpreview](https://htmlpreview.github.io/?https://github.com/MelkerHed/mep-routing-bench/blob/main/viewer/ifc-3d.html).

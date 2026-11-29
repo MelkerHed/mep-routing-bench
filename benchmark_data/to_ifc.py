@@ -4,6 +4,9 @@ python -m benchmark_data.to_ifc base build   -> benchmark_data/ifc/floor_01_base
 
 Rooms and corridors are IfcSpace, the riser is an IfcElectricDistributionBoard, every cable run is an IfcCableSegment
 swept along its route at ceiling height, with its size, current and voltage drop in a property set.
+Segments and the board carry ports connected source to sink, and all belong to one electrical IfcDistributionSystem,
+so an IFC tool can trace each room back to the panel. Custom property sets use the MEPBench_ prefix, because the
+Pset_ prefix is reserved for buildingSMART standard sets.
 The S1-N1 and S6-N6 links cross the middle rooms in the ceiling void. Illustrative DEMO data.
 """
 import math
@@ -18,6 +21,7 @@ import ifcopenshell.api.project
 import ifcopenshell.api.pset
 import ifcopenshell.api.root
 import ifcopenshell.api.spatial
+import ifcopenshell.api.system
 import ifcopenshell.api.unit
 from ifcopenshell.util.shape_builder import ShapeBuilder
 
@@ -80,7 +84,7 @@ def build(case_id: str, objective: str) -> Path:
     ifcopenshell.api.aggregate.assign_object(m, relating_object=bldg, products=[storey])
     sb = ShapeBuilder(m)
 
-    def place(product, items, props=None, pset="Pset_MEPBench"):
+    def place(product, items, props=None, pset="MEPBench_Design"):
         ifcopenshell.api.geometry.assign_representation(m, product=product,
                                                         representation=sb.get_representation(body, items))
         ifcopenshell.api.geometry.edit_object_placement(m, product=product)
@@ -104,21 +108,40 @@ def build(case_id: str, objective: str) -> Path:
         place(s, sb.extrude(sb.rectangle(size=(61.0, 3.0), position=(-6.0, y - 1.5)), 3.0))
         elements.append(s)
 
-    board = ifcopenshell.api.root.create_entity(m, ifc_class="IfcElectricDistributionBoard", name="Riser panel")
+    board = ifcopenshell.api.root.create_entity(m, ifc_class="IfcElectricDistributionBoard", name="Riser panel",
+                                                predefined_type="DISTRIBUTIONBOARD")
     rx, ry = RISER_XY
     place(board, sb.block(position=(rx - 0.4, ry - 1.4, 0.0), x_length=0.8, y_length=0.3, z_length=2.0),
           {"Voltage_V": p["voltage_v"], "PowerFactor": p["power_factor"]})
     elements.append(board)
 
+    seg_of = {}
     for r in rows:
         (x1, y1), (x2, y2) = xy(p, r["from"]), xy(p, r["to"])
         path = sb.polyline([(x1, y1, CEILING), (x2, y2, CEILING)])
-        seg = ifcopenshell.api.root.create_entity(m, ifc_class="IfcCableSegment", name=f"{r['from']}-{r['to']}")
+        seg = ifcopenshell.api.root.create_entity(m, ifc_class="IfcCableSegment", name=f"{r['from']}-{r['to']}",
+                                                  predefined_type="CABLESEGMENT")
+        seg_of[r["to"]] = seg
         place(seg, sb.create_swept_disk_solid(path, 0.06 + 0.015 * math.sqrt(r["size_mm2"])),
               {"Size_mm2": r["size_mm2"], "Length_m": r["length_m"], "Current_A": round(r["current_a"], 2),
                "Rating_A": r["rating_a"], "VoltageDrop_pct": round(r["drop_pct"], 3),
                "VoltageDropFromRiser_pct": round(r["drop_from_riser_pct"], 3), "Loss_W": round(r["loss_w"], 1)})
         elements.append(seg)
+    # Connectivity: board -> first segment, then each segment's sink port to the next segment's source port.
+    def port(element, flow):
+        pt = ifcopenshell.api.system.add_port(m, element=element)
+        pt.FlowDirection, pt.PredefinedType, pt.SystemType = flow, "CABLE", "ELECTRICAL"
+        return pt
+    sink_of = {p["riser"]: port(board, "SOURCE")}
+    for r in rows:  # rows are in tree order, parents first
+        seg = seg_of[r["to"]]
+        up = sink_of[r["from"]] if r["from"] == p["riser"] else port(seg_of[r["from"]], "SOURCE")
+        ifcopenshell.api.system.connect_port(m, port1=up, port2=port(seg, "SINK"), direction="SOURCE")
+        sink_of[r["to"]] = None
+    system = ifcopenshell.api.system.add_system(m, ifc_class="IfcDistributionSystem")
+    system.Name, system.PredefinedType = "Level 1 power", "ELECTRICAL"
+    ifcopenshell.api.system.assign_system(m, products=[board, *seg_of.values()], system=system)
+
     spaces = [e for e in elements if e.is_a("IfcSpace")]  # spaces are spatial, so they aggregate; elements are contained
     ifcopenshell.api.aggregate.assign_object(m, relating_object=storey, products=spaces)
     ifcopenshell.api.spatial.assign_container(m, relating_structure=storey,
@@ -126,6 +149,9 @@ def build(case_id: str, objective: str) -> Path:
 
     out = Path(__file__).parent / "ifc" / f"floor_01_{case_id}_{objective}.ifc"
     out.parent.mkdir(exist_ok=True)
+    m.header.file_name.name = out.name
+    m.header.file_name.author = ("Melker Hedlund",)
+    m.header.file_name.organization = ("mep-routing-bench",)
     m.write(str(out))
     return out
 
