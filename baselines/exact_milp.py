@@ -21,6 +21,7 @@ import math
 import time
 
 import highspy
+import numpy as np
 
 from bench.physics import current_a, loss_usd_per_w, loss_w, vdrop_pct
 
@@ -32,9 +33,11 @@ TANGENTS = 32
 
 
 def solve(p: dict, relax: bool = False, cuts: frozenset = CUTS, objective: str = "build",
-          time_limit: float | None = None) -> dict:
+          time_limit: float | None = None, start: dict | None = None) -> dict:
     """relax=True solves the LP relaxation. cuts picks the valid inequalities of paper/02-formulation.qmd.
-    objective="lifetime" adds the present value of Joule losses (eq. 2.10), with f^2 under-estimated by tangents."""
+    objective="lifetime" adds the present value of Joule losses (eq. 2.10), with f^2 under-estimated by tangents.
+    start = a known feasible design (e.g. baselines/heuristic.py); HiGHS completes the continuous values and
+    uses it as its first incumbent, so a time-limited run always returns at least that design."""
     banned = {frozenset(e) for e in p["banned_edges"]}
     rooms = p["rooms"]
     sizes = [c for c in p["cables"] if c["size_mm2"] >= p["min_size_mm2"]]
@@ -99,6 +102,10 @@ def solve(p: dict, relax: bool = False, cuts: frozenset = CUTS, objective: str =
         drop = sum(vdrop_pct(1.0, cab[k[2]]["r_ohm_km"], L, p["power_factor"], u0) * f[k] for k in ks)
         h.addConstr(u_var[b] - u_var[a] - drop + big_m * (1 - sum(y[k] for k in ks)) >= 0)
 
+    if start and not relax:
+        on = {(a["from"], a["to"], a["size_mm2"]) for a in start["arcs"]}
+        idx = [v.index for v in y.values()]
+        h.setSolution(len(idx), np.array(idx, dtype=np.int32), np.array([float(k in on) for k in y], dtype=np.float64))
     t0 = time.perf_counter()
     h.minimize()
     seconds = time.perf_counter() - t0

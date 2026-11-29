@@ -101,3 +101,12 @@ def test_generated_floor_solves_and_verifies():
     p = generate(3, 1)
     r = solve(p)
     assert len(p["rooms"]) == 12 and r["status"] == "Optimal" and verify(p, r["design"])["errors"] == []
+
+
+def test_heuristic_is_feasible_and_never_beats_the_proven_optimum():
+    from baselines import heuristic
+    from benchmark_data.scale import generate
+    for p in [params(c["truth"]) for c in cases()] + [generate(3, 1)]:
+        h = heuristic.run(p)
+        assert verify(p, h["design"])["errors"] == []
+        assert h["cost_usd"] >= solve(p)["cost_usd"] - 0.01
