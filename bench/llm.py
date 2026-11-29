@@ -13,14 +13,14 @@ API_KEY = os.environ.get("MEP_ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_A
 PRICES = {"claude-opus-5-5": (4.0, 20.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-haiku-5-5": (0.10, 0.50)}
 
 
-def call(name: str, system: str, prompt: str, schema: dict) -> tuple[dict, float]:
+def call(name: str, system: str, prompt: str, schema: dict, effort: str = EFFORT) -> tuple[dict, float]:
     """Returns (parsed JSON, USD spent). Raises on refusal or truncation rather than scoring a half answer."""
     with get_client().start_as_current_observation(as_type="generation", name=name, model=MODEL,
-                                                   model_parameters={"effort": EFFORT}, input=prompt) as gen:
+                                                   model_parameters={"effort": effort}, input=prompt) as gen:
         msg = anthropic.Anthropic(api_key=API_KEY).beta.messages.create(
             model=MODEL, max_tokens=16000, system=system,
             messages=[{"role": "user", "content": prompt}],
-            output_config={"effort": EFFORT, "format": {"type": "json_schema", "schema": schema}},
+            output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
             betas=["server-side-fallback-2026-07-01"], fallbacks="default",
         )
         usage = {"input": msg.usage.input_tokens, "output": msg.usage.output_tokens}

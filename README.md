@@ -75,6 +75,13 @@ illustrative DEMO loads). Change a voltage-drop limit, the smallest cable, or do
 design is re-solved: a heuristic design appears in under a second, then HiGHS proves it optimal (or shows the gap).
 The 3D tab renders the exported IFC4 file itself with web-ifc, so it shows what Revit or Bonsai would open.
 
+Each set of rules is a scenario in the sidebar, saved in the browser and compared against the first one. The box
+above them takes an instruction in words ("no cable on the north feeder, lighting drop under 2 %") and a Claude
+model writes the rules for a new scenario. It only writes rules, limited to tray runs and cable sizes that exist;
+the solver designs and the independent checker verifies exactly as before. It needs `MEP_ANTHROPIC_API_KEY` (or
+`ANTHROPIC_API_KEY`) in the server's environment and costs about two cents an instruction on the default model;
+without a key the rest of the app works and the box reports that it is off.
+
     pip install -r requirements.txt
     cd app/web && npm ci && npm run build && cd ../..
     python -m uvicorn app.api.main:app --port 8000     # open http://localhost:8000

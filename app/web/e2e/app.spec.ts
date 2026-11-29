@@ -2,90 +2,195 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 
-const status = (p: Page) => p.getByRole('status')
-const buildCost = async (p: Page) => Number((await p.getByText('Build cost', { exact: true }).locator('..').locator('.num').innerText()).replace(/[$,]/g, ''))
+const status = (p: Page) => p.locator('header').getByRole('status') // the header badge; spinners elsewhere are statuses too
+const result = (p: Page) => p.getByRole('complementary', { name: 'Result' })
+const money = (s: string) => Number(s.replace(/[$,]/g, ''))
+const rules = (p: Page) => p.getByRole('group', { name: 'Design rules' })
+const scenarios = (p: Page) => p.getByRole('group', { name: 'Scenarios' })
+const scenario = (p: Page, name: string) => scenarios(p).getByRole('button', { name: new RegExp(`^${name}`) })
+/** A figure in the result panel, by its label: the headline or a stat tile. The headline counts up, so wait for it to settle. */
+async function figure(p: Page, label: string) {
+  const el = result(p).getByText(label, { exact: true }).locator('xpath=following::*[contains(@class,"num")][1]')
+  let last = ''
+  await expect.poll(async () => { const now = await el.innerText(), same = now === last; last = now; return same }, { intervals: [250] }).toBe(true)
+  return money(last)
+}
 
 async function solved(p: Page) {
-  await expect(status(p)).toContainText('Proven optimal')
+  await p.goto('/')
+  await expect(status(p)).toContainText('Proven optimal', { timeout: 30_000 })
 }
 
 test('opens on a proven-optimal design that the independent check passes', async ({ page }) => {
-  await page.goto('/')
-  await expect(status(page)).toContainText(/Heuristic design shown|Proven optimal/, { timeout: 15_000 }) // the quick pass lands first
   await solved(page)
-  expect(await buildCost(page)).toBeGreaterThan(1000)
-  await expect(page.getByText('0 violations')).toBeVisible()
-  await expect(page.getByText('0.00 %')).toBeVisible() // gap to the lower bound
+  expect(await figure(page, 'Build cost')).toBeGreaterThan(1000)
+  await expect(result(page).getByText('0 violations')).toBeVisible()
+  await expect(result(page).getByText('0.00 %')).toBeVisible() // gap to the lower bound
   await expect(page.locator('[data-load]')).toHaveCount(32)
 })
 
-test('banning a used trunk re-routes around it and never gets cheaper', async ({ page }) => {
-  await page.goto('/')
+test('excluding a used tray run re-routes around it and never gets cheaper', async ({ page }) => {
   await solved(page)
-  const before = await buildCost(page)
+  const before = await figure(page, 'Build cost')
   await page.locator('[data-edge="T0_3|T0_4"]').dblclick({ force: true })
-  await expect(page.getByRole('complementary', { name: 'Design rules' })).toContainText('T0_3 – T0_4')
+  await expect(rules(page)).toContainText('T0_3 – T0_4')
   await expect(status(page)).toContainText('Proven optimal', { timeout: 60_000 })
-  await expect(page.getByText('0 violations')).toBeVisible()
-  expect(await buildCost(page)).toBeGreaterThanOrEqual(before)
+  await expect(result(page).getByText('0 violations')).toBeVisible()
+  expect(await figure(page, 'Build cost')).toBeGreaterThanOrEqual(before)
   await page.getByRole('button', { name: 'Allow T0_3 to T0_4 again' }).click()
-  await expect(page.getByText('None. Double-click')).toBeVisible()
+  await expect(page.getByText('Double-click a tray run')).toBeVisible()
 })
 
 test('cutting the riser off says so instead of drawing a design', async ({ page }) => {
-  await page.goto('/')
   await solved(page)
-  await page.locator('[data-edge="R|T0_3"]').dblclick({ force: true })
-  await page.locator('[data-edge="R|T1_3"]').dblclick({ force: true })
+  await page.locator('[data-edge="R|T0_3"]').dispatchEvent('dblclick') // an L-shaped run: its box centre is off the line
+  await page.locator('[data-edge="R|T1_3"]').dispatchEvent('dblclick') // an L-shaped run: its box centre is off the line
   await expect(page.getByRole('alert')).toContainText('No feasible design')
+  await expect(status(page)).toContainText('No feasible design')
   await expect(page.getByRole('button', { name: 'Export IFC' })).toBeDisabled()
+  await page.getByRole('tab', { name: '3D model' }).click() // the building still shows, without cables
+  await expect(page.getByText(/IFC4 · \d+ elements · 0 cable segments/)).toBeVisible({ timeout: 30_000 })
 })
 
-test('selecting a load shows its drop against its limit', async ({ page }) => {
-  await page.goto('/')
+test('scenarios compare against the base design, survive a reload and can be deleted', async ({ page }) => {
   await solved(page)
+  const base = await figure(page, 'Build cost')
+  await expect(scenario(page, 'Base design')).toContainText(/\$[\d,]+ build · \$[\d,]+ lifetime/)
+  await page.getByRole('button', { name: 'New scenario' }).click()
+  await expect(scenarios(page).getByRole('listitem')).toHaveCount(3)
+  await page.getByLabel('Smallest cable').click()
+  await page.getByRole('option', { name: '6 mm²', exact: true }).click()
+  await expect(status(page)).toContainText('Proven optimal', { timeout: 60_000 })
+  const dearer = await figure(page, 'Build cost')
+  expect(dearer).toBeGreaterThan(base)
+  await expect(page.getByTestId('delta')).toContainText(`+$${(dearer - base).toLocaleString('en-US')} vs Base design`)
+  await page.reload()
+  await expect(status(page)).toContainText('Proven optimal', { timeout: 30_000 })
+  await expect(page.getByLabel('Smallest cable')).toContainText('6 mm²') // the active scenario and its rules came back
+  await scenarios(page).getByRole('listitem').nth(2).hover()
+  await scenarios(page).getByRole('listitem').nth(2).getByRole('button', { name: /^Delete / }).click()
+  await expect(scenarios(page).getByRole('listitem')).toHaveCount(2)
+  await page.getByRole('button', { name: 'Undo' }).click() // a delete can be taken back
+  await expect(scenarios(page).getByRole('listitem')).toHaveCount(3)
+  await scenarios(page).getByRole('listitem').nth(2).hover()
+  await scenarios(page).getByRole('listitem').nth(2).getByRole('button', { name: /^Delete / }).click()
+  await expect(scenarios(page).getByRole('listitem')).toHaveCount(2)
+  await expect(scenario(page, 'Base design')).toHaveAttribute('aria-current', 'true')
+})
+
+test('an instruction in words becomes a new scenario with the rules the assistant wrote', async ({ page }) => {
+  // The model is mocked: this test is about what the app does with its answer. The API tests cover the server side.
+  const answer = { rules: { banned_edges: [['R', 'T1_3']], min_size_mm2: 0, vdrop_pct: { lighting: 2, power: 5 } }, objective: 'build',
+    name: 'South feeder only', summary: 'Excluded one tray run and set the lighting limit to 2 %.', unsupported: '', cost_usd: 0.02, model: 'mock' }
+  let asked = ''
+  await page.route('**/api/assist', async route => { asked = route.request().postDataJSON().instruction; await route.fulfill({ json: answer }) })
+  await solved(page)
+  const base = await figure(page, 'Build cost')
+  const box = page.getByLabel('Describe a change')
+  await box.fill('Feed the floor from the south feeder only, lighting drop under 2 %')
+  await box.press('Enter')
+  await expect(page.getByText('New scenario: South feeder only')).toBeVisible()
+  expect(asked).toContain('south feeder only')
+  await expect(scenario(page, 'South feeder only')).toHaveAttribute('aria-current', 'true')
+  await expect(rules(page)).toContainText('R – T1_3')
+  await expect(page.getByLabel('Lighting drop')).toHaveValue('2')
+  await expect(box).toHaveValue('')
+  await expect(status(page)).toContainText('Proven optimal', { timeout: 60_000 })
+  await expect(result(page).getByText('0 violations')).toBeVisible() // the checker, not the model, has the last word
+  expect(await figure(page, 'Build cost')).toBeGreaterThan(base)
+  await expect(page.getByTestId('delta')).toContainText('vs Base design')
+  await expect(page.getByText('$0.020 this session')).toBeVisible()
+})
+
+test('an instruction the rules cannot express changes nothing and says why', async ({ page }) => {
+  const same = { rules: { banned_edges: [], min_size_mm2: 0, vdrop_pct: { lighting: 3, power: 5 } }, objective: 'build',
+    name: 'Base design', summary: '', unsupported: 'Cable material is fixed to copper.', cost_usd: 0.02, model: 'mock' }
+  await page.route('**/api/assist', route => route.fulfill({ json: same }))
+  await solved(page)
+  await page.getByLabel('Describe a change').fill('use aluminium cables')
+  await page.getByRole('button', { name: 'Send' }).click()
+  await expect(page.getByText('Cable material is fixed to copper.')).toBeVisible()
+  await expect(scenarios(page).getByRole('listitem')).toHaveCount(2)
+})
+
+test('a load picked in the schedule shows its drop against its limit, and the plan follows', async ({ page }) => {
+  await solved(page)
+  await page.getByRole('tab', { name: 'Loads' }).click()
   await page.getByRole('row', { name: /LAB-L/ }).click()
   const box = page.getByLabel('Selected load')
   await expect(box).toContainText('Lab lighting')
   await expect(box).toContainText(/% of 3 %/)
+  await expect(page.getByRole('row', { name: /LAB-L/ })).toHaveAttribute('aria-selected', 'true')
+})
+
+test('a cable picked on the plan opens its row in the cable schedule', async ({ page }) => {
+  await solved(page)
+  await page.getByRole('tab', { name: 'Bill of materials' }).click()
+  await page.locator('[data-edge="T0_3|T0_4"]').click({ force: true })
+  await expect(page.getByRole('tab', { name: 'Cable schedule' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('row', { selected: true })).toContainText('T0_4')
+  await expect(page.getByLabel('Selected run')).toContainText(/mm² Cu/)
+})
+
+test('the bill of materials adds up to the build cost and exports as CSV', async ({ page }) => {
+  await solved(page)
+  await page.getByRole('tab', { name: 'Bill of materials' }).click()
+  const total = money(await page.getByRole('row', { name: /^Total/ }).getByRole('cell').last().innerText())
+  expect(Math.round(total)).toBe(await figure(page, 'Build cost'))
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'CSV' }).click()])
+  expect(dl.suggestedFilename()).toBe('office_floor_bom.csv')
+  expect(readFileSync(await dl.path(), 'utf8').split('\n')[0]).toBe('Size,Runs,Length m,Cable,Installation,Total')
 })
 
 test('the 3D tab renders the exported IFC and Export IFC downloads a STEP file', async ({ page }) => {
-  await page.goto('/')
   await solved(page)
-  await page.getByRole('tab', { name: /3D model/ }).click()
-  await expect(page.getByText(/IFC4 · \d+ cable segments/)).toBeVisible()
+  await page.getByRole('tab', { name: '3D model' }).click()
+  await expect(page.getByText(/IFC4 · \d+ elements · \d+ cable segments/)).toBeVisible({ timeout: 30_000 })
   const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export IFC' }).click()])
   expect(dl.suggestedFilename()).toBe('office_floor_build.ifc')
   const text = readFileSync(await dl.path(), 'utf8')
   expect(text.startsWith('ISO-10303-21;')).toBe(true)
-  expect(text).toContain('IFCCABLESEGMENT')
+  for (const cls of ['IFCCABLESEGMENT', 'IFCWALL', 'IFCCABLECARRIERSEGMENT']) expect(text).toContain(cls)
 })
 
 test('the lifetime objective upsizes cables: higher build cost, lower lifetime cost', async ({ page }) => {
-  await page.goto('/')
   await solved(page)
-  const kpi = (label: string) => page.getByText(label, { exact: true }).locator('..').locator('.num')
-  const money = async (label: string) => Number((await kpi(label).innerText()).replace(/[$,]/g, ''))
-  const [build, life] = [await money('Build cost'), await money('Lifetime cost')]
+  const [build, life] = [await figure(page, 'Build cost'), await figure(page, 'Lifetime cost')]
   await page.getByRole('radio', { name: 'Lifetime cost' }).click()
+  await expect(result(page).getByText('Build plus 25 years of losses')).toBeVisible({ timeout: 80_000 })
   await expect(status(page)).toContainText(/Proven optimal|Best found/, { timeout: 80_000 })
-  await expect(page.getByText('Lifetime objective')).toBeVisible()
-  expect(await money('Build cost')).toBeGreaterThan(build)
-  expect(await money('Lifetime cost')).toBeLessThan(life)
+  expect(await figure(page, 'Build cost')).toBeGreaterThan(build)
+  expect(await figure(page, 'Lifetime cost')).toBeLessThan(life)
 })
 
-test('has no serious accessibility violations', async ({ page }) => {
-  await page.goto('/')
+test('a voltage-drop limit outside 0.5 to 10 % is flagged and never sent', async ({ page }) => {
   await solved(page)
-  const r = await new AxeBuilder({ page }).analyze()
-  const bad = r.violations.filter(v => v.impact === 'serious' || v.impact === 'critical')
-  expect(bad.map(v => `${v.id}: ${v.nodes.length}`)).toEqual([])
+  const input = page.getByLabel('Lighting drop')
+  await input.fill('40')
+  await expect(input).toHaveAttribute('aria-invalid', 'true')
+  await input.blur()
+  await expect(input).toHaveValue('3')
+  await expect(status(page)).toContainText('Proven optimal')
 })
+
+for (const view of ['Plan', '3D model']) {
+  test(`has no serious accessibility violations on ${view}`, async ({ page }) => {
+    await solved(page)
+    await page.getByRole('tab', { name: view }).click()
+    const r = await new AxeBuilder({ page }).analyze()
+    const bad = r.violations.filter(v => v.impact === 'serious' || v.impact === 'critical')
+    expect(bad.map(v => `${v.id}: ${v.nodes.map(n => n.target).join(' ')}`)).toEqual([])
+  })
+}
 
 test('fits a phone screen without sideways scrolling', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
   await expect(page.locator('[data-load]').first()).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByRole('button', { name: 'Collapse schedules' })).toBeInViewport()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await page.getByRole('button', { name: 'Toggle Sidebar' }).click() // the sidebar is a drawer on a phone
+  const drawer = page.getByRole('dialog')
+  await expect(drawer.getByLabel('Describe a change')).toBeVisible()
+  await expect(drawer.getByRole('group', { name: 'Scenarios' })).toContainText('Base design')
 })

@@ -1,156 +1,453 @@
-import { useMemo, useRef, useState } from 'react'
-import type { Floor, Solution } from './api'
-import { edgeKey, headroom, sizeColor, strokeFor } from './cables'
+import { Grid3x3Icon, MaximizeIcon, MinusIcon, PlusIcon, TagIcon } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { Door, Floor, Pt, Solved, Space } from './api'
+import { edgeKey, feedPath, headroom, sizeColor, strokeFor } from './cables'
+import { Button } from '@/components/ui/button'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 export type Selection = { kind: 'load' | 'arc' | 'edge'; id: string } | null
 
 type Props = {
   floor: Floor
-  solution: Solution | null
+  solution: Solved | null
   banned: Set<string>
   selected: Selection
   onSelect: (s: Selection) => void
   onToggleBan: (a: string, b: string) => void
 }
 
-const PAD = 3
+// Drawing colours. The sheet is white paper on a grey desk; ink is near-black, annotation is the brand blue.
+const INK = '#17181c', WALL = '#2b2e36', MUTED = '#70757f', FAINT = '#b9bdc6', HAIR = '#dfe1e6', BLUE = '#2158d6', RED = '#d92d20', AMBER = '#d97706'
+const MARGIN = { l: 4.2, r: 2.6, t: 4.2, b: 4.6 } // room for grid bubbles and dimension strings around the plate
+
+const mm = (m: number) => (m * 1000).toLocaleString('en-US').replace(/,/g, ' ')
+
+const LEAD = 0.62 // line spacing of a room tag, m
+
+/** Where each room's name goes: the spot in the room furthest from every cable route, load symbol and door swing,
+ *  so no design the solver can return runs a cable through a label. Long names wrap in narrow rooms. */
+export function roomTags(floor: Floor) {
+  const segs = Object.values(floor.routes).flatMap(pts => pts.slice(1).map((q, i) => [pts[i], q] as const))
+  const points: Pt[] = [
+    ...Object.keys(floor.rooms).map((id): Pt => [floor.nodes[id].x, floor.nodes[id].y]),
+    ...floor.doors.map((dr): Pt => (dr.axis === 'h' ? [dr.at, dr.c] : [dr.c, dr.at])),
+  ]
+  const clear = (x: number, y: number) => {
+    let m = Infinity
+    for (const [[ax, ay], [bx, by]] of segs) {
+      const dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)))
+      m = Math.min(m, Math.hypot(x - ax - t * dx, y - ay - t * dy))
+    }
+    for (const [px, py] of points) m = Math.min(m, Math.hypot(x - px, y - py) - 0.7)
+    return m
+  }
+  return floor.spaces.filter(s => s.kind !== 'corridor').map(s => {
+    const small = s.w < 4, size = small ? 0.42 : 0.5, name = (small ? s.id : s.name).toUpperCase()
+    const width = (t: string) => t.length * size * 0.68
+    let lines = [name]
+    if (width(name) > s.w - 1 && name.includes(' ')) {
+      const cuts = [...name.matchAll(/ /g)].map(m => m.index), cut = cuts.reduce((a, c) => (Math.abs(c - name.length / 2) < Math.abs(a - name.length / 2) ? c : a))
+      lines = [name.slice(0, cut), name.slice(cut + 1)]
+    }
+    const hw = Math.max(...lines.map(width)) / 2, h = lines.length * LEAD + 0.45
+    const top: Pt = [s.x + s.w / 2, s.y + s.d - (s.kind === 'open' ? 1.1 : 0.85) - h / 2] // the conventional place, used when it is clear
+    let best = { x: top[0], y: top[1], score: -Infinity }
+    for (let fy = 0; fy <= 1.001; fy += 0.125) for (let fx = 0; fx <= 1.001; fx += 0.125) {
+      const x = s.x + hw + 0.5 + fx * Math.max(0, s.w - 2 * hw - 1), y = s.y + h / 2 + 0.5 + fy * Math.max(0, s.d - h - 1)
+      let c = Infinity // sampled every 0.4 m or less, so a cable cannot pass between two samples
+      for (let i = 0, n = Math.ceil(hw / 0.2); i <= n; i++) for (const oy of [-h / 2, 0, h / 2]) c = Math.min(c, clear(x - hw + (2 * hw * i) / n, y + oy))
+      const score = Math.min(c, 0.5) - 0.004 * Math.hypot(x - top[0], y - top[1])
+      if (score > best.score) best = { x, y, score }
+    }
+    if (s.kind === 'core') best = { ...best, x: top[0], y: top[1] } // the core is hatched and has its own fittings
+    return { id: s.id, x: best.x, y: best.y, h, size, lines, area: s.area_m2.toFixed(0) }
+  })
+}
 
 export function Plan({ floor, solution, banned, selected, onSelect, onToggleBan }: Props) {
   const { w, d } = floor.plate
-  const full = { x: -PAD, y: -PAD, w: w + 2 * PAD, h: d + 2 * PAD }
-  const [view, setView] = useState(full)
-  const drag = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null)
+  const host = useRef<HTMLDivElement>(null)
+  const [size, setSize] = useState({ w: 0, h: 0 })
+  const [view, setView] = useState({ cx: w / 2, cy: d / 2, k: 0 }) // centre in sheet metres, k = pixels per metre
+  const [layers, setLayers] = useState(['grid', 'tags'])
+  const [hover, setHover] = useState<string | null>(null)
+  const drag = useRef<{ x: number; y: number; cx: number; cy: number } | null>(null)
   const moved = useRef(false) // a pan that ends over a cable must not select it
-  const svg = useRef<SVGSVGElement>(null)
 
-  const sizes = floor.cables.map(c => c.size_mm2)
-  const used = useMemo(() => new Map((solution?.rows ?? []).map(r => [edgeKey(r.from, r.to), r])), [solution])
+  const Y = (y: number) => d - y // sheet y grows down, north is up
+  const fitK = useCallback((s: { w: number; h: number }) =>
+    Math.min(s.w / (w + MARGIN.l + MARGIN.r), s.h / (d + MARGIN.t + MARGIN.b)), [w, d])
+  const fit = useCallback((s = size) => {
+    setView({ cx: (w + MARGIN.r - MARGIN.l) / 2, cy: (d + MARGIN.b - MARGIN.t) / 2, k: fitK(s) })
+  }, [size, w, d, fitK])
+
+  useLayoutEffect(() => {
+    const el = host.current!
+    const ro = new ResizeObserver(() => {
+      const r = el.getBoundingClientRect()
+      setSize(prev => {
+        const next = { w: r.width, h: r.height }
+        // Keep "fit" fitted through a resize; leave a view the user zoomed alone.
+        setView(v => (v.k === 0 || Math.abs(v.k - fitK(prev)) < 1e-6
+          ? { cx: (w + MARGIN.r - MARGIN.l) / 2, cy: (d + MARGIN.b - MARGIN.t) / 2, k: fitK(next) } : v))
+        return next
+      })
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [w, d, fitK])
+
+  const zoom = useCallback((factor: number, at?: { x: number; y: number }) => {
+    setView(v => {
+      const k = Math.min(fitK(size) * 12, Math.max(fitK(size) * 0.6, v.k * factor))
+      if (!at) return { ...v, k }
+      // keep the sheet point under the cursor where it is
+      const wx = v.cx + (at.x - size.w / 2) / v.k, wy = v.cy + (at.y - size.h / 2) / v.k
+      return { cx: wx - (at.x - size.w / 2) / k, cy: wy - (at.y - size.h / 2) / k, k }
+    })
+  }, [fitK, size])
+
+  useEffect(() => {
+    const el = host.current!
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const r = el.getBoundingClientRect()
+      zoom(Math.exp(-e.deltaY * 0.0015), { x: e.clientX - r.left, y: e.clientY - r.top })
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [zoom])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement).closest('input, select, textarea, [role=combobox]')) return
+      if (e.key === 'f' || e.key === 'F') fit()
+      else if (e.key === '+' || e.key === '=') zoom(1.25)
+      else if (e.key === '-') zoom(0.8)
+      else if (e.key === 'Escape') onSelect(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [fit, zoom, onSelect])
+
+  const rows = solution?.rows
+  const used = useMemo(() => new Map((rows ?? []).map(r => [edgeKey(r.from, r.to), r])), [rows])
+  const feedOf = useMemo(() => new Map((rows ?? []).map(r => [r.to, edgeKey(r.from, r.to)])), [rows]) // node -> the run into it
+  const tags = useMemo(() => roomTags(floor), [floor])
+  const depth = useMemo(() => new Map((rows ?? []).map(r => [edgeKey(r.from, r.to), feedPath(rows ?? [], r.to).size - 1])), [rows]) // runs between it and the riser
   const loadRes = useMemo(() => new Map((solution?.loads ?? []).map(l => [l.id, l])), [solution])
-  const P = (n: string) => floor.nodes[n]
-  const Y = (y: number) => d - y // north up
+  const focus = useMemo(() => {
+    if (!rows || !selected) return null
+    if (selected.kind === 'load') return feedPath(rows, selected.id)
+    const row = used.get(selected.id)
+    return row ? feedPath(rows, row.to) : null
+  }, [rows, selected, used])
 
-  function zoom(factor: number, cx = view.x + view.w / 2, cy = view.y + view.h / 2) {
-    const nw = Math.min(full.w, Math.max(8, view.w * factor)), nh = nw * (full.h / full.w)
-    setView({ x: cx - (cx - view.x) * (nw / view.w), y: cy - (cy - view.y) * (nh / view.h), w: nw, h: nh })
+  const vb = { x: view.cx - size.w / 2 / (view.k || 1), y: view.cy - size.h / 2 / (view.k || 1), w: size.w / (view.k || 1), h: size.h / (view.k || 1) }
+  const screen = (x: number, y: number) => ({ x: (x - vb.x) * view.k, y: (Y(y) - vb.y) * view.k })
+  const line = (pts: Pt[]) => pts.map(([x, y]) => `${x},${Y(y)}`).join(' ')
+  const mid = (pts: Pt[]): Pt => {
+    // midpoint by length along the polyline
+    const seg = pts.slice(1).map((p, i) => Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]))
+    let half = seg.reduce((a, b) => a + b, 0) / 2
+    for (let i = 0; i < seg.length; i++) {
+      if (half <= seg[i]) { const t = seg[i] ? half / seg[i] : 0; return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t] }
+      half -= seg[i]
+    }
+    return pts[0]
   }
-  function toWorld(e: { clientX: number; clientY: number }) {
-    const r = svg.current!.getBoundingClientRect()
-    return { x: view.x + ((e.clientX - r.left) / r.width) * view.w, y: view.y + ((e.clientY - r.top) / r.height) * view.h }
+  const isTray = (a: string, b: string) => floor.nodes[a].kind !== 'room' && floor.nodes[b].kind !== 'room'
+
+  // Callout for the selection: what it is and the two numbers an engineer checks first.
+  let callout: { x: number; y: number; title: string; line: string } | null = null
+  if (selected?.kind === 'load' && floor.rooms[selected.id]) {
+    const n = floor.nodes[selected.id], l = floor.rooms[selected.id], r = loadRes.get(selected.id)
+    callout = { ...screen(n.x, n.y), title: `${selected.id} · ${l.kw} kW`, line: r ? `${r.drop_pct.toFixed(2)} % drop of ${r.limit_pct} % allowed` : l.name }
+  } else if (selected && floor.routes[selected.id]) {
+    const [x, y] = mid(floor.routes[selected.id]), row = used.get(selected.id)
+    callout = {
+      ...screen(x, y),
+      title: row ? `${row.ref} · ${row.size_mm2} mm²` : selected.id.replace('|', ' – '),
+      line: row ? `${row.current_a.toFixed(1)} A of ${row.rating_a} A · ${row.drop_pct.toFixed(2)} % drop` : banned.has(selected.id) ? 'Excluded from routing' : 'Tray without cable',
+    }
   }
+
+  // Scale bar: a round number of metres that lands between 64 and 150 px.
+  const bar = [1, 2, 5, 10, 20].find(m => m * view.k >= 64) ?? 20
 
   return (
-    <div className="relative h-full w-full select-none">
-      <svg
-        ref={svg}
-        role="img"
-        aria-label={`Floor plan of ${floor.name} with ${used.size} cable runs`}
-        className="h-full w-full cursor-grab active:cursor-grabbing"
-        viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
-        preserveAspectRatio="xMidYMid meet"
-        onWheel={e => { const p = toWorld(e); zoom(e.deltaY > 0 ? 1.12 : 1 / 1.12, p.x, p.y) }}
-        onPointerDown={e => { moved.current = false; if (e.button === 0) drag.current = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y } }}
-        onPointerMove={e => {
-          if (!drag.current) return
-          if (Math.hypot(e.clientX - drag.current.x, e.clientY - drag.current.y) > 4) moved.current = true
-          const r = svg.current!.getBoundingClientRect(), k = view.w / r.width
-          setView(v => ({ ...v, x: drag.current!.vx - (e.clientX - drag.current!.x) * k, y: drag.current!.vy - (e.clientY - drag.current!.y) * k }))
-        }}
-        onPointerUp={() => { drag.current = null }}
-        onPointerLeave={() => { drag.current = null }}
-      >
-        <defs>
-          <pattern id="grid" width="1.2" height="1.2" patternUnits="userSpaceOnUse">
-            <path d="M 1.2 0 L 0 0 0 1.2" fill="none" stroke="#e7e5de" strokeWidth="0.03" />
-          </pattern>
-        </defs>
-        <rect x={-PAD} y={-PAD} width={w + 2 * PAD} height={d + 2 * PAD} fill="url(#grid)" />
-        <rect x={0} y={0} width={w} height={d} fill="#fbfaf7" stroke="#1a1a18" strokeWidth="0.25" />
+    <div
+      ref={host}
+      className="relative size-full touch-none overflow-hidden bg-canvas select-none"
+      onPointerDown={e => {
+        if (e.button !== 0 || (e.target as HTMLElement).closest('[data-chrome]')) return
+        moved.current = false
+        drag.current = { x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy }
+      }}
+      onPointerMove={e => {
+        const g = drag.current
+        if (!g) return
+        if (Math.hypot(e.clientX - g.x, e.clientY - g.y) > 4) moved.current = true
+        if (moved.current) setView(v => ({ ...v, cx: g.cx - (e.clientX - g.x) / v.k, cy: g.cy - (e.clientY - g.y) / v.k }))
+      }}
+      onPointerUp={() => { drag.current = null }}
+      onPointerLeave={() => { drag.current = null }}
+      onClick={e => { if (!moved.current && !(e.target as HTMLElement).closest('[data-chrome], [data-pick]')) onSelect(null) }}
+    >
+      {view.k > 0 && (
+        <svg
+          role="img"
+          aria-label={`Power and lighting layout of ${floor.name}: ${used.size} cable runs to ${Object.keys(floor.rooms).length} loads`}
+          className={`size-full ${drag.current && moved.current ? 'cursor-grabbing' : 'cursor-default'}`}
+          viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`}
+          style={{ fontFamily: 'inherit' }}
+        >
+          <defs>
+            <pattern id="desk" width="1" height="1" patternUnits="userSpaceOnUse">
+              <circle cx="0.5" cy="0.5" r="0.035" fill="#c9ccd4" />
+            </pattern>
+            <pattern id="core" width="0.5" height="0.5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+              <line x1="0" y1="0" x2="0" y2="0.5" stroke={HAIR} strokeWidth="0.06" />
+            </pattern>
+          </defs>
+          <rect x={vb.x} y={vb.y} width={vb.w} height={vb.h} fill="url(#desk)" />
+          <rect x={0} y={0} width={w} height={d} fill="#ffffff" />
 
-        {floor.spaces.map(s => (
-          <g key={s.id}>
-            <rect x={s.x} y={Y(s.y + s.d)} width={s.w} height={s.d} fill={s.corridor ? '#efede6' : 'transparent'}
-              stroke="#8f8c82" strokeWidth={s.corridor ? 0.02 : 0.08} />
-            {!s.corridor && s.w >= 2.5 && (
-              <text x={s.x + 0.4} y={Y(s.y + s.d) + 0.9} fontSize={0.55} fill="#6b6a63" style={{ fontWeight: 600 }}>
-                {s.id}
-                <tspan x={s.x + 0.4} dy={0.7} fontSize={0.45} style={{ fontWeight: 400 }}>{s.w >= 5 ? s.name : ''}</tspan>
-              </text>
-            )}
-          </g>
-        ))}
+          {/* floor finishes: corridor tint, core hatch, open-plan zone boundaries */}
+          {floor.spaces.map(s => (
+            <rect key={s.id} x={s.x} y={Y(s.y + s.d)} width={s.w} height={s.d}
+              fill={s.kind === 'corridor' ? '#f6f7f9' : s.kind === 'core' ? 'url(#core)' : 'none'}
+              stroke={s.kind === 'open' ? FAINT : 'none'} strokeWidth={0.04} strokeDasharray="0.3 0.3" />
+          ))}
 
-        {/* corridor tray and drops: click to ban or unban */}
-        {floor.edges.map(([a, b]) => {
-          const k = edgeKey(a, b), A = P(a), B = P(b), isBanned = banned.has(k), run = used.get(k)
-          const sel = selected?.id === k
-          return (
-            <g key={k}>
-              {!run && (
-                <line x1={A.x} y1={Y(A.y)} x2={B.x} y2={Y(B.y)} stroke={isBanned ? '#c2321f' : '#b9b6ac'}
-                  strokeWidth={isBanned ? 0.14 : 0.06} strokeDasharray={isBanned ? '0.35 0.25' : '0.25 0.2'} />
-              )}
-              {run && (
-                <line x1={A.x} y1={Y(A.y)} x2={B.x} y2={Y(B.y)} stroke={sizeColor(run.size_mm2, sizes)}
-                  strokeWidth={strokeFor(run.size_mm2) / 10} strokeLinecap="round" />
-              )}
-              {sel && <line x1={A.x} y1={Y(A.y)} x2={B.x} y2={Y(B.y)} stroke="#1a1a18" strokeWidth={0.06} />}
-              {isBanned && (
-                <text x={(A.x + B.x) / 2} y={Y((A.y + B.y) / 2) + 0.25} fontSize={0.8} textAnchor="middle" fill="#c2321f" style={{ fontWeight: 700 }}>×</text>
-              )}
-              <line
-                data-edge={k}
-                x1={A.x} y1={Y(A.y)} x2={B.x} y2={Y(B.y)} stroke="transparent" strokeWidth={0.7} className="cursor-pointer"
-                onClick={e => { e.stopPropagation(); if (moved.current) return; if (e.shiftKey || e.altKey) onToggleBan(a, b); else onSelect({ kind: run ? 'arc' : 'edge', id: k }) }}
-                onDoubleClick={e => { e.stopPropagation(); onToggleBan(a, b) }}
-              >
-                <title>{`${a} – ${b}${run ? `: ${run.size_mm2} mm², ${run.current_a.toFixed(1)} A` : ''}${isBanned ? ' (banned)' : ''}`}</title>
-              </line>
-            </g>
-          )
-        })}
-
-        {Object.entries(floor.rooms).map(([id, l]) => {
-          const n = P(id), r = loadRes.get(id), h = r ? headroom(r.drop_pct, r.limit_pct) : 0
-          const fill = !r ? '#ffffff' : h > 1 ? '#c2321f' : h > 0.8 ? '#b25e00' : '#1f7a4d'
-          const sel = selected?.kind === 'load' && selected.id === id
-          const cx = n.x, cy = Y(n.y)
-          return (
-            <g key={id} data-load={id} className="cursor-pointer" onClick={e => { e.stopPropagation(); if (!moved.current) onSelect({ kind: 'load', id }) }}>
-              {sel && <circle cx={cx} cy={cy} r={0.75} fill="none" stroke="#1a1a18" strokeWidth={0.1} />}
-              {l.category === 'lighting'
-                ? <rect x={cx - 0.32} y={cy - 0.32} width={0.64} height={0.64} transform={`rotate(45 ${cx} ${cy})`} fill={fill} stroke="#1a1a18" strokeWidth={0.07} />
-                : <circle cx={cx} cy={cy} r={0.38} fill={fill} stroke="#1a1a18" strokeWidth={0.07} />}
-              <title>{`${id} ${l.name}: ${l.kw} kW${r ? `, drop ${r.drop_pct.toFixed(2)} % of ${r.limit_pct} %` : ''}`}</title>
-            </g>
-          )
-        })}
-
-        {(() => {
-          const r = P(floor.riser)
-          return (
+          {/* structural grid, extended past the facade to its bubbles */}
+          {layers.includes('grid') && (
             <g>
-              <rect x={r.x - 0.6} y={Y(r.y) - 0.6} width={1.2} height={1.2} fill="#1a1a18" />
-              <text x={r.x} y={Y(r.y) + 1.6} fontSize={0.55} textAnchor="middle" fill="#1a1a18" style={{ fontWeight: 600 }}>Riser panel</text>
+              {floor.grid.x.map((gx, i) => (
+                <g key={`x${gx}`}>
+                  <line x1={gx} y1={-2.2} x2={gx} y2={d + 0.8} stroke="#9db8ea" strokeWidth={0.035} strokeDasharray="0.9 0.18 0.12 0.18" />
+                  <circle cx={gx} cy={-2.9} r={0.7} fill="#fff" stroke={BLUE} strokeWidth={0.05} />
+                  <text x={gx} y={-2.9} fontSize={0.62} textAnchor="middle" dominantBaseline="central" fill={BLUE} style={{ fontWeight: 600 }}>{i + 1}</text>
+                </g>
+              ))}
+              {floor.grid.y.map((gy, i) => (
+                <g key={`y${gy}`}>
+                  <line x1={-2.2} y1={Y(gy)} x2={w + 0.8} y2={Y(gy)} stroke="#9db8ea" strokeWidth={0.035} strokeDasharray="0.9 0.18 0.12 0.18" />
+                  <circle cx={-2.9} cy={Y(gy)} r={0.7} fill="#fff" stroke={BLUE} strokeWidth={0.05} />
+                  <text x={-2.9} y={Y(gy)} fontSize={0.62} textAnchor="middle" dominantBaseline="central" fill={BLUE} style={{ fontWeight: 600 }}>{String.fromCharCode(65 + i)}</text>
+                </g>
+              ))}
             </g>
-          )
-        })()}
-        {/* scale bar, 5 m */}
-        <g transform={`translate(${w - 7} ${d + 1.6})`}>
-          <rect width={5} height={0.25} fill="#1a1a18" />
-          <text y={-0.3} fontSize={0.5} fill="#6b6a63">0</text>
-          <text x={5} y={-0.3} fontSize={0.5} fill="#6b6a63" textAnchor="end">5 m</text>
-        </g>
-        <g transform={`translate(${-1.8} ${-1})`}>
-          <path d="M0 1.2 L0.5 0 L1 1.2 Z" fill="#1a1a18" />
-          <text x={0.5} y={2} fontSize={0.5} textAnchor="middle" fill="#1a1a18">N</text>
-        </g>
-      </svg>
+          )}
 
-      <div className="absolute right-3 top-3 flex overflow-hidden rounded-md border border-line bg-panel text-sm shadow-sm">
-        <button className="h-8 w-8 hover:bg-paper" aria-label="Zoom in" onClick={() => zoom(1 / 1.3)}>+</button>
-        <button className="h-8 w-8 border-l border-line hover:bg-paper" aria-label="Zoom out" onClick={() => zoom(1.3)}>−</button>
-        <button className="h-8 border-l border-line px-2 text-xs hover:bg-paper" onClick={() => setView(full)}>Fit</button>
+          {/* cable tray: two rails and rungs, the way a ladder tray is drawn on a layout */}
+          {floor.trays.map((pts, i) => (
+            <g key={i}>
+              <polyline points={line(pts)} fill="none" stroke="#c4c8d0" strokeWidth={0.42} strokeLinejoin="miter" />
+              <polyline points={line(pts)} fill="none" stroke="#f1f2f5" strokeWidth={0.34} strokeLinejoin="miter" />
+              <polyline points={line(pts)} fill="none" stroke="#d3d6dd" strokeWidth={0.34} strokeDasharray="0.03 0.37" />
+            </g>
+          ))}
+
+          {/* walls, cut solid; doors with their swing */}
+          {floor.walls.map((wl, i) => (
+            <rect key={i} x={Math.min(wl.x1, wl.x2) - wl.t / 2} y={Y(Math.max(wl.y1, wl.y2)) - wl.t / 2}
+              width={Math.abs(wl.x2 - wl.x1) + wl.t} height={Math.abs(wl.y2 - wl.y1) + wl.t} fill={wl.kind === 'facade' ? INK : WALL} />
+          ))}
+          {floor.grid.x.flatMap(gx => floor.grid.y.map(gy => (
+            <rect key={`${gx}-${gy}`} x={gx - 0.22} y={Y(gy) - 0.22} width={0.44} height={0.44} fill={INK} />
+          )))}
+          {floor.doors.filter(dr => dr.leaf).map(dr => <DoorSwing key={dr.room} door={dr} Y={Y} />)}
+          {floor.spaces.filter(s => s.id === 'LFT' || s.id === 'STR').map(s => <CoreFitting key={s.id} s={s} Y={Y} />)}
+
+          {/* room names */}
+          {tags.map(t => (
+            <text key={t.id} x={t.x} y={Y(t.y) - t.h / 2 + t.size * 0.82} textAnchor="middle" fill={INK} stroke="#fff" strokeWidth={0.16} strokeLinejoin="round"
+              style={{ pointerEvents: 'none', paintOrder: 'stroke' }}>
+              {t.lines.map((l, i) => <tspan key={l} x={t.x} dy={i ? LEAD : 0} fontSize={t.size} style={{ fontWeight: 600, letterSpacing: '0.04em' }}>{l}</tspan>)}
+              <tspan x={t.x} dy={LEAD} fontSize={0.38} fill={MUTED}>{t.area} m²</tspan>
+            </text>
+          ))}
+
+          {/* cables on their real route, white-cased so crossings stay readable */}
+          {floor.edges.map(([a, b]) => {
+            const k = edgeKey(a, b), row = used.get(k), pts = floor.routes[k]
+            if (!row) {
+              if (!banned.has(k)) return null
+              const [mx, my] = mid(pts)
+              return (
+                <g key={k}>
+                  <polyline points={line(pts)} fill="none" stroke={RED} strokeWidth={0.12} strokeDasharray="0.35 0.25" />
+                  <circle cx={mx} cy={Y(my)} r={0.42} fill="#fff" stroke={RED} strokeWidth={0.08} />
+                  <line x1={mx - 0.28} y1={Y(my) + 0.28} x2={mx + 0.28} y2={Y(my) - 0.28} stroke={RED} strokeWidth={0.08} />
+                </g>
+              )
+            }
+            const sw = strokeFor(row.size_mm2), on = !focus || focus.has(k), sel = selected?.id === k || (focus?.has(k) ?? false)
+            // Drawn from the supply end, each run starting as the one feeding it lands: the design grows out of the riser.
+            const from = floor.nodes[row.from], [x0, y0] = pts[0], [x1, y1] = pts[pts.length - 1]
+            const run = line(Math.hypot(x0 - from.x, y0 - from.y) <= Math.hypot(x1 - from.x, y1 - from.y) ? pts : [...pts].reverse())
+            const draw = { className: 'cable-draw', pathLength: 1, style: { animationDelay: `${(depth.get(k) ?? 0) * 70}ms` } }
+            return (
+              <g key={`${k}:${row.from}:${row.size_mm2}`} opacity={on ? 1 : 0.18} style={{ transition: 'opacity 160ms ease' }}>
+                {sel && <polyline points={run} fill="none" stroke={BLUE} strokeOpacity={0.22} strokeWidth={sw + 0.34} strokeLinejoin="round" strokeLinecap="round" />}
+                <polyline points={run} fill="none" stroke="#fff" strokeWidth={sw + 0.1} strokeLinejoin="round" strokeLinecap="round" {...draw} />
+                <polyline points={run} fill="none" stroke={sizeColor(row.size_mm2, floor.cables)} strokeWidth={sw} strokeLinejoin="round" strokeLinecap="round" {...draw} />
+              </g>
+            )
+          })}
+          {hover && floor.routes[hover] && (
+            <polyline points={line(floor.routes[hover])} fill="none" stroke={BLUE} strokeOpacity={0.35} strokeWidth={0.5} strokeLinecap="round" strokeLinejoin="round" style={{ pointerEvents: 'none' }} />
+          )}
+
+          {/* size tags on tray runs */}
+          {layers.includes('tags') && [...used.values()].filter(r => isTray(r.from, r.to) && r.length_m >= 4).map(r => {
+            const k = edgeKey(r.from, r.to), [mx, my] = mid(floor.routes[k]), label = String(r.size_mm2), tw = 0.5 + label.length * 0.3
+            return (
+              <g key={`${k}:${r.size_mm2}`} className="tag-in" opacity={!focus || focus.has(k) ? 1 : 0.18} style={{ pointerEvents: 'none', transition: 'opacity 160ms ease', animationDelay: `${(depth.get(k) ?? 0) * 70 + 250}ms` }}>
+                <rect x={mx - tw / 2} y={Y(my) - 0.36} width={tw} height={0.72} rx={0.18} fill="#fff" stroke={sizeColor(r.size_mm2, floor.cables)} strokeWidth={0.05} />
+                <text x={mx} y={Y(my)} fontSize={0.44} textAnchor="middle" dominantBaseline="central" fill={INK} style={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{label}</text>
+              </g>
+            )
+          })}
+
+          {/* terminals: a board for power, a luminaire circuit for lighting */}
+          {Object.entries(floor.rooms).map(([id, l]) => {
+            const n = floor.nodes[id], r = loadRes.get(id), h = r ? headroom(r.drop_pct, r.limit_pct) : 0
+            const tone = h > 1 ? RED : h > 0.8 ? AMBER : INK
+            const sel = selected?.kind === 'load' && selected.id === id, x = n.x, y = Y(n.y)
+            const on = !focus || sel || focus.has(feedOf.get(id) ?? '')
+            return (
+              <g key={id} data-load={id} data-pick className="cursor-pointer" opacity={on ? 1 : 0.3} style={{ transition: 'opacity 160ms ease' }}
+                onClick={e => { e.stopPropagation(); if (!moved.current) onSelect({ kind: 'load', id }) }}>
+                <circle cx={x} cy={y} r={0.9} fill="transparent" />
+                {sel && <circle cx={x} cy={y} r={0.72} fill={BLUE} fillOpacity={0.14} stroke={BLUE} strokeWidth={0.06} />}
+                {l.category === 'power' ? (
+                  <g>
+                    <rect x={x - 0.4} y={y - 0.26} width={0.8} height={0.52} fill="#fff" stroke={tone} strokeWidth={0.08} />
+                    <path d={`M${x - 0.4} ${y + 0.26} L${x + 0.4} ${y - 0.26} L${x + 0.4} ${y + 0.26} Z`} fill={tone} />
+                  </g>
+                ) : (
+                  <g>
+                    <circle cx={x} cy={y} r={0.34} fill="#fff" stroke={tone} strokeWidth={0.08} />
+                    <path d={`M${x - 0.24} ${y - 0.24} L${x + 0.24} ${y + 0.24} M${x - 0.24} ${y + 0.24} L${x + 0.24} ${y - 0.24}`} stroke={tone} strokeWidth={0.07} />
+                  </g>
+                )}
+                <title>{`${id} ${l.name}: ${l.kw} kW`}</title>
+              </g>
+            )
+          })}
+
+          {/* riser panel */}
+          {(() => {
+            const r = floor.nodes[floor.riser]
+            return (
+              <g style={{ pointerEvents: 'none' }}>
+                <rect x={r.x - 0.5} y={Y(r.y) - 0.75} width={1} height={1.5} fill={INK} />
+                <path d={`M${r.x + 0.12} ${Y(r.y) - 0.42} L${r.x - 0.2} ${Y(r.y) + 0.06} H${r.x + 0.02} L${r.x - 0.12} ${Y(r.y) + 0.42} L${r.x + 0.2} ${Y(r.y) - 0.06} H${r.x - 0.02} Z`} fill="#fff" />
+                <text x={r.x} y={Y(r.y) + 1.3} textAnchor="middle" fontSize={0.4} fill={INK} stroke="#fff" strokeWidth={0.16} strokeLinejoin="round" style={{ fontWeight: 600, letterSpacing: '0.04em', paintOrder: 'stroke' }}>DB-L3</text>
+              </g>
+            )
+          })()}
+
+          {/* dimension strings: bays, then overall */}
+          {layers.includes('grid') && (
+            <g stroke={MUTED} strokeWidth={0.04} fill={MUTED} fontSize={0.42} style={{ fontVariantNumeric: 'tabular-nums' }}>
+              <line x1={0} y1={d + 1.6} x2={w} y2={d + 1.6} />
+              <line x1={0} y1={d + 2.9} x2={w} y2={d + 2.9} />
+              {floor.grid.x.map(gx => <path key={gx} d={`M${gx - 0.18} ${d + 1.78} L${gx + 0.18} ${d + 1.42} M${gx} ${d + 1.2} V${d + 1.9}`} fill="none" />)}
+              {[0, w].map(gx => <path key={gx} d={`M${gx - 0.18} ${d + 3.08} L${gx + 0.18} ${d + 2.72} M${gx} ${d + 2.5} V${d + 3.2}`} fill="none" />)}
+              {floor.grid.x.slice(1).map((gx, i) => (
+                <text key={gx} x={(gx + floor.grid.x[i]) / 2} y={d + 1.42} textAnchor="middle" stroke="none">{mm(gx - floor.grid.x[i])}</text>
+              ))}
+              <text x={w / 2} y={d + 2.72} textAnchor="middle" stroke="none">{mm(w)}</text>
+            </g>
+          )}
+
+          {/* hit targets, on top so a thin cable is still easy to click */}
+          {floor.edges.map(([a, b]) => {
+            const k = edgeKey(a, b), row = used.get(k)
+            if (!row && !isTray(a, b) && !banned.has(k)) return null // an unused drop option is not drawn, so not clickable
+            return (
+              <polyline key={k} data-edge={k} data-pick points={line(floor.routes[k])} fill="none" stroke="transparent" strokeWidth={0.9}
+                className="cursor-pointer" strokeLinejoin="round"
+                onPointerEnter={() => setHover(k)} onPointerLeave={() => setHover(h => (h === k ? null : h))}
+                onClick={e => { e.stopPropagation(); if (!moved.current) onSelect({ kind: row ? 'arc' : 'edge', id: k }) }}
+                onDoubleClick={e => { e.stopPropagation(); onToggleBan(a, b) }}>
+                <title>{row ? `${row.ref}: ${row.size_mm2} mm², ${row.current_a.toFixed(1)} A` : `${a} – ${b}${banned.has(k) ? ' (excluded)' : ''}`}</title>
+              </polyline>
+            )
+          })}
+        </svg>
+      )}
+
+      {callout && (
+        <div className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full pb-3" style={{ left: callout.x, top: callout.y }}>
+          <div className="animate-in rounded-lg border bg-popover px-2.5 py-1.5 text-xs whitespace-nowrap shadow-md duration-150 fade-in zoom-in-95">
+            <div className="font-medium">{callout.title}</div>
+            <div className="num text-muted-foreground">{callout.line}</div>
+          </div>
+          <div className="absolute bottom-1.5 left-1/2 size-3 -translate-x-1/2 rotate-45 border-r border-b bg-popover" />
+        </div>
+      )}
+
+      <div data-chrome className="absolute top-3 right-3 flex items-center gap-2">
+        <ToggleGroup type="multiple" variant="outline" size="sm" spacing={0} value={layers} onValueChange={setLayers} className="bg-background shadow-xs" aria-label="Drawing layers">
+          <Tip label="Grid and dimensions"><ToggleGroupItem value="grid" aria-label="Grid and dimensions"><Grid3x3Icon /></ToggleGroupItem></Tip>
+          <Tip label="Cable size tags"><ToggleGroupItem value="tags" aria-label="Cable size tags"><TagIcon /></ToggleGroupItem></Tip>
+        </ToggleGroup>
+        <div className="flex items-center rounded-lg border bg-background shadow-xs">
+          <Tip label="Zoom out" keys="−"><Button variant="ghost" size="icon-sm" aria-label="Zoom out" onClick={() => zoom(0.8)}><MinusIcon /></Button></Tip>
+          <span className="num w-11 text-center text-xs text-muted-foreground">{Math.round((view.k / (fitK(size) || 1)) * 100)}%</span>
+          <Tip label="Zoom in" keys="+"><Button variant="ghost" size="icon-sm" aria-label="Zoom in" onClick={() => zoom(1.25)}><PlusIcon /></Button></Tip>
+          <Tip label="Fit drawing" keys="F"><Button variant="ghost" size="icon-sm" aria-label="Fit drawing" onClick={() => fit()}><MaximizeIcon /></Button></Tip>
+        </div>
+      </div>
+
+      <div className="pointer-events-none absolute right-3 bottom-3 flex items-end gap-4 text-[11px] text-muted-foreground">
+        <span className="hidden sm:inline">E-301 · Power and lighting layout</span>
+        <span className="flex flex-col items-center gap-1">
+          <span className="num">{bar} m</span>
+          <span className="block h-1.5 border-x border-b border-foreground/70" style={{ width: bar * view.k }} />
+        </span>
       </div>
     </div>
   )
+}
+
+function Tip({ label, keys, children }: { label: string; keys?: string; children: React.ReactElement }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent side="bottom">{label}{keys && <kbd className="ml-2 opacity-70">{keys}</kbd>}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+/** Leaf at 90 degrees and its quarter-circle swing, hinged at the low end of the opening. */
+function DoorSwing({ door: dr, Y }: { door: Door; Y: (y: number) => number }) {
+  const lo = dr.at - dr.w / 2, s = { fill: 'none', stroke: MUTED, strokeWidth: 0.05 }
+  if (dr.axis === 'h') {
+    const hx = lo, hy = Y(dr.c), tipY = Y(dr.c + dr.into * dr.w)
+    return <g><line x1={hx} y1={hy} x2={hx} y2={tipY} {...s} strokeWidth={0.08} stroke={WALL} /><path d={`M${hx} ${tipY} A${dr.w} ${dr.w} 0 0 ${dr.into > 0 ? 1 : 0} ${hx + dr.w} ${hy}`} {...s} /></g>
+  }
+  const hx = dr.c, hy = Y(lo), tipX = dr.c + dr.into * dr.w
+  return <g><line x1={hx} y1={hy} x2={tipX} y2={hy} {...s} strokeWidth={0.08} stroke={WALL} /><path d={`M${tipX} ${hy} A${dr.w} ${dr.w} 0 0 ${dr.into > 0 ? 0 : 1} ${hx} ${Y(lo + dr.w)}`} {...s} /></g>
+}
+
+/** Lift cars and stair treads, so the core reads as a core. */
+function CoreFitting({ s, Y }: { s: Space; Y: (y: number) => number }) {
+  const st = { fill: '#fff', stroke: MUTED, strokeWidth: 0.05 }
+  if (s.id === 'LFT') {
+    return (
+      <g>
+        {[0, 1].map(i => {
+          const x = s.x + 0.35 + i * 1.3, y = Y(s.y + 3.2), cw = 1.1, ch = 2.4
+          return <g key={i}><rect x={x} y={y} width={cw} height={ch} {...st} /><path d={`M${x} ${y} L${x + cw} ${y + ch} M${x + cw} ${y} L${x} ${y + ch}`} {...st} /></g>
+        })}
+      </g>
+    )
+  }
+  return <g>{Array.from({ length: 9 }, (_, i) => <line key={i} x1={s.x + 0.25} x2={s.x + s.w - 0.25} y1={Y(s.y + 1 + i * 0.5)} y2={Y(s.y + 1 + i * 0.5)} {...st} />)}</g>
 }

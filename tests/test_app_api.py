@@ -28,6 +28,9 @@ def test_base_design_is_proven_optimal_and_verifier_clean(base):
     assert base["verify"]["errors"] == []
     assert abs(base["verify"]["cost_usd"] - base["cost_usd"]) < 0.01
     assert all(l["drop_pct"] <= l["limit_pct"] + 1e-6 for l in base["loads"])
+    bom_total = sum(b["cable_usd"] + b["install_usd"] for b in base["bom"])
+    assert abs(bom_total - base["cost_usd"]) < 0.5  # the bill of materials adds up to the objective
+    assert len({r["ref"] for r in base["rows"]}) == len(base["rows"])
 
 
 def test_banning_a_used_corridor_reroutes_and_never_costs_less(base):
@@ -60,8 +63,11 @@ def test_ifc_download_is_schema_valid_and_every_load_traces_to_the_panel(tmp_pat
     assert log.statements == []
     segs = m.by_type("IfcCableSegment")
     assert len(segs) >= 32  # one segment per load plus shared trunks
-    board = m.by_type("IfcElectricDistributionBoard")[0]
-    for s in segs:
+    board = next(b for b in m.by_type("IfcElectricDistributionBoard") if b.Name == "Riser panel")
+    terminals = [b for b in m.by_type("IfcElectricDistributionBoard") if b != board] + list(m.by_type("IfcJunctionBox"))
+    assert len(terminals) == 32 and len(m.by_type("IfcWall")) > 30 and m.by_type("IfcCableCarrierSegment")
+    assert m.by_type("IfcSurfaceStyleShading")  # cables carry their size colour in the file itself
+    for s in list(segs) + terminals:
         e, hops = s, 0
         while e != board:
             up = ifcopenshell.util.system.get_connected_from(e, flow_direction="SINK")
@@ -76,3 +82,55 @@ def test_quick_mode_returns_a_verified_heuristic_design_fast():
     r = c.post("/api/solve", json={"proof": False, "rules": {"min_size_mm2": 4}}).json()
     assert time.perf_counter() - t0 < 3
     assert r["status"] == "Heuristic" and r["gap_pct"] is None and r["verify"]["errors"] == []
+
+
+def test_an_infeasible_floor_still_exports_the_building_without_cables(tmp_path):
+    cut = {"rules": {"banned_edges": [["R", "T0_3"], ["R", "T1_3"]]}}
+    assert c.post("/api/solve", json=cut).json()["design"] is None
+    r = c.post("/api/ifc", json=cut)
+    assert r.status_code == 200
+    path = tmp_path / "bare.ifc"
+    path.write_bytes(r.content)
+    m = ifcopenshell.open(str(path))
+    assert m.by_type("IfcWall") and not m.by_type("IfcCableSegment")
+
+
+ANSWER = {"name": "South feeder only", "summary": "Excluded one tray run.", "unsupported": "", "objective": "lifetime",
+          "lighting_drop_pct": 2, "power_drop_pct": 5, "min_size_mm2": 4, "banned_runs": ["R|T1_3", "R|T1_3"]}
+
+
+@pytest.fixture
+def assistant(monkeypatch):
+    """The model is replaced by a canned answer; what is under test is everything the app does around it."""
+    from bench import llm
+    said = dict(ANSWER)
+    seen = {}
+    monkeypatch.setattr(llm, "API_KEY", "test")
+    monkeypatch.setattr(llm, "call", lambda name, system, prompt, schema, effort: (seen.update(prompt=prompt, schema=schema), (said, 0.02))[1])
+    return said, seen
+
+
+def test_assist_turns_the_answer_into_rules_the_solver_accepts(assistant):
+    _, seen = assistant
+    r = c.post("/api/assist", json={"instruction": "south feeder only, lighting under 2 %"})
+    assert r.status_code == 200
+    out = r.json()
+    assert out["rules"] == {"banned_edges": [["R", "T1_3"]], "min_size_mm2": 4, "vdrop_pct": {"lighting": 2, "power": 5}}
+    assert out["objective"] == "lifetime" and out["name"] == "South feeder only" and out["cost_usd"] == 0.02
+    assert c.post("/api/solve", json={"rules": out["rules"], "proof": False}).json()["verify"]["errors"] == []
+    # The model may only name tray runs that exist, and it is shown the instruction and the current rules.
+    assert "R|T1_3" in seen["schema"]["properties"]["banned_runs"]["items"]["enum"]
+    assert "south feeder only" in seen["prompt"]
+
+
+def test_assist_refuses_an_answer_outside_the_solver_limits(assistant):
+    said, _ = assistant
+    said["lighting_drop_pct"] = 40
+    assert c.post("/api/assist", json={"instruction": "no limit on lighting"}).status_code == 422
+
+
+def test_assist_needs_a_key_and_a_real_instruction(monkeypatch):
+    from bench import llm
+    assert c.post("/api/assist", json={"instruction": "x"}).status_code == 422
+    monkeypatch.setattr(llm, "API_KEY", None)
+    assert c.post("/api/assist", json={"instruction": "south feeder only"}).status_code == 503

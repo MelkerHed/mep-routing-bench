@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from baselines.exact_milp import solve
 from baselines.heuristic import run as heuristic
 from benchmark_data.to_ifc import design_rows, model
+from bench import llm
 from bench.verify import verify
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -53,7 +54,7 @@ def params(req: SolveRequest) -> dict:
     known = {frozenset(e[:2]) for e in f["edges"]}
     bad = [e for e in req.rules.banned_edges if frozenset(e) not in known]
     if bad:
-        raise HTTPException(422, f"no such corridor edge: {bad[0][0]}-{bad[0][1]}")
+        raise HTTPException(422, f"no such tray run: {bad[0][0]}-{bad[0][1]}")
     r = req.rules.model_dump()
     return {**f, **r, "banned_edges": [list(e) for e in r["banned_edges"]]}
 
@@ -77,19 +78,26 @@ def _solve(key: str) -> dict:
             raise HTTPException(500, f"solver failed: {e}") from e
     if not r["design"]:
         return {"status": "infeasible" if r["status"] == "Infeasible" else r["status"], "design": None,
-                "message": "No radial design meets these rules. Relax a voltage-drop limit or unban a corridor."}
+                "message": "No radial design meets these rules. Relax a voltage-drop limit or allow an excluded tray run."}
     check = verify(p, r["design"])
     rows = design_rows(p, r["design"])
     drop_at = {row["to"]: row["drop_from_riser_pct"] for row in rows}
     loads = [{"id": n, **room, "drop_pct": round(drop_at[n], 3), "limit_pct": p["vdrop_pct"][room["category"]]}
              for n, room in p["rooms"].items()]
+    cab = {c["size_mm2"]: c for c in p["cables"]}
+    bom = [{"size_mm2": s, "length_m": round(L, 1), "cable_usd": round(L * cab[s]["cost_usd_m"], 2),
+            "install_usd": round(L * p["install_usd_m"], 2), "runs": n}
+           for s in sorted({row["size_mm2"] for row in rows})
+           for L, n in [(sum(x["length_m"] for x in rows if x["size_mm2"] == s), sum(x["size_mm2"] == s for x in rows))]]
+    for i, row in enumerate(sorted(rows, key=lambda x: (-x["current_a"], x["from"], x["to"])), 1):
+        row["ref"] = f"C{i:02d}"  # heaviest feeder first, the way a cable schedule is read
     bound = r.get("bound_usd")
     gap = None if bound is None or not r["cost_usd"] else max(0.0, (r["cost_usd"] - bound) / r["cost_usd"] * 100)
     return {"status": r["status"], "objective": req.objective, "cost_usd": r["cost_usd"], "bound_usd": bound,
             "gap_pct": None if gap is None else round(gap, 3), "solver_seconds": round(r["solver_seconds"], 2),
             "heuristic_cost_usd": h["cost_usd"] if h else None, "verify": check,
             "rows": [{k: (round(v, 3) if isinstance(v, float) else v) for k, v in row.items()} for row in rows],
-            "loads": loads, "cable_m": round(sum(row["length_m"] for row in rows), 1), "design": r["design"]}
+            "loads": loads, "bom": bom, "cable_m": round(sum(row["length_m"] for row in rows), 1), "design": r["design"]}
 
 
 app = FastAPI(title="Cable design API", version="0.1.0")
@@ -118,19 +126,96 @@ def post_solve(req: SolveRequest) -> dict:
 
 @app.post("/api/ifc")
 def post_ifc(req: SolveRequest) -> Response:
-    out = post_solve(req)
-    if not out.get("design"):
-        raise HTTPException(409, out.get("message", "no design"))
+    # No feasible design still exports the building and its trays, so the 3D view has something to show.
+    design = post_solve(req).get("design") or {"arcs": []}
     f = floor(req.floor)
     spaces = [{"name": s["id"], "long_name": s["name"], "rect": (s["x"], s["y"], s["w"], s["d"]),
                "inset": 0.0 if s.get("corridor") else 0.1,
                "props": {"Area_m2": s["area_m2"], "Loads": ", ".join(s["loads"])} if s["loads"] else None}
               for s in f["spaces"]]
-    m = model(params(req), out["design"], spaces, "Level 3")
+    m = model(params(req), design, spaces, "Level 3", arch=f)
     name = f"{req.floor}_{req.objective}.ifc"
     m.header.file_name.name = name
     return Response(m.to_string(), media_type="application/x-step",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+class AssistRequest(BaseModel):
+    floor: str = "office_floor"
+    instruction: str = Field(min_length=3, max_length=500)
+    rules: Rules = Rules()
+    objective: Literal["build", "lifetime"] = "build"
+
+
+ASSIST_SYSTEM = """You turn an electrical engineer's instruction into design rules for a cable-routing solver.
+
+The solver, not you, designs the cables: it finds the cheapest radial layout that meets the rules, and an independent
+checker verifies it. Your whole job is to say which rules the instruction changes. The rules are:
+- objective: "build" (cable plus installation cost) or "lifetime" (build cost plus 25 years of energy losses).
+- lighting_drop_pct and power_drop_pct: the voltage-drop limit for each circuit type, 0.5 to 10 percent.
+- min_size_mm2: the smallest cable the solver may use, 0 for any size, otherwise one of the catalogue sizes.
+- banned_runs: tray runs the solver must not use, by id from the list you are given.
+
+Return the complete rule set after the change: copy every current value the instruction does not touch. A request
+to undo or allow something removes it from banned_runs. On the plan north is up, so north is larger y and east is
+larger x. When the instruction asks for something these rules cannot express (a material, a specific cable for one
+circuit, moving a room), leave the rules as they are and say what you could not do in `unsupported`; otherwise set
+`unsupported` to an empty string. `name` is a two-to-four-word title for the resulting scenario, in sentence case. `summary` is one
+short plain sentence saying only what changed, with the numbers and without node ids, and it calls a banned run an
+excluded tray run, the app's word for it."""
+
+
+def assist_schema(f: dict, runs: list[str]) -> dict:
+    props = {
+        "name": {"type": "string"}, "summary": {"type": "string"}, "unsupported": {"type": "string"},
+        "objective": {"type": "string", "enum": ["build", "lifetime"]},
+        "lighting_drop_pct": {"type": "number"}, "power_drop_pct": {"type": "number"},
+        "min_size_mm2": {"type": "number", "enum": [0, *(c["size_mm2"] for c in f["cables"])]},
+        "banned_runs": {"type": "array", "items": {"type": "string", "enum": runs}},
+    }
+    return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+
+
+def brief(f: dict) -> tuple[str, dict[str, tuple[str, str]]]:
+    """The floor in words the model can map an instruction onto, and the tray runs it may name."""
+    n, runs, lines = f["nodes"], {}, []
+    for a, b, length in f["edges"]:
+        if "room" in (n[a]["kind"], n[b]["kind"]):
+            continue  # a drop to a load is not a tray run; the app does not let a user exclude one either
+        runs[f"{a}|{b}"] = (a, b)
+        where = "riser feeder" if f["riser"] in (a, b) else "east-west tray" if n[a]["y"] == n[b]["y"] else "north-south link"
+        lines.append(f'{a}|{b}: {where}, ({n[a]["x"]}, {n[a]["y"]}) to ({n[b]["x"]}, {n[b]["y"]}), {length} m')
+    rooms = [f'{s["id"]} {s["name"]}: x {s["x"]} to {s["x"] + s["w"]}, y {s["y"]} to {s["y"] + s["d"]}' for s in f["spaces"]]
+    text = (f'Floor plate {f["plate"]["w"]} m east-west by {f["plate"]["d"]} m north-south, coordinates in metres from the '
+            f'south-west corner. Riser panel at ({n[f["riser"]]["x"]}, {n[f["riser"]]["y"]}).\n\nTray runs:\n' + "\n".join(lines)
+            + "\n\nRooms:\n" + "\n".join(rooms)
+            + "\n\nCable sizes, mm2: " + ", ".join(str(c["size_mm2"]) for c in f["cables"]))
+    return text, runs
+
+
+@app.post("/api/assist")
+def post_assist(req: AssistRequest) -> dict:
+    """Words in, rules out. The reply is validated like any hand-entered rule set before the app may solve it."""
+    if not llm.API_KEY:
+        raise HTTPException(503, "The assistant is not set up on this server (MEP_ANTHROPIC_API_KEY is missing).")
+    f = floor(req.floor)
+    text, runs = brief(f)
+    cur = req.rules
+    prompt = (f"{text}\n\nCurrent rules:\n" + json.dumps({
+        "objective": req.objective, "lighting_drop_pct": cur.vdrop_pct.lighting, "power_drop_pct": cur.vdrop_pct.power,
+        "min_size_mm2": cur.min_size_mm2, "banned_runs": [k for k, pair in runs.items() if frozenset(pair) in {frozenset(e) for e in cur.banned_edges}],
+    }) + f"\n\nInstruction from the engineer:\n<instruction>\n{req.instruction}\n</instruction>")
+    try:
+        out, usd = llm.call("app-assist", ASSIST_SYSTEM, prompt, assist_schema(f, list(runs)), effort="low")
+    except Exception as e:  # a refusal, a truncation, or the API itself: the rules stay as they were
+        raise HTTPException(502, f"The assistant did not answer: {e}") from e
+    try:
+        rules = Rules(banned_edges=[runs[k] for k in dict.fromkeys(out["banned_runs"])], min_size_mm2=out["min_size_mm2"],
+                      vdrop_pct=Limits(lighting=out["lighting_drop_pct"], power=out["power_drop_pct"]))
+    except (ValueError, KeyError) as e:
+        raise HTTPException(422, f"The assistant proposed rules the solver does not accept: {e}") from e
+    return {"rules": rules.model_dump(), "objective": out["objective"], "name": out["name"][:40], "summary": out["summary"][:300],
+            "unsupported": out["unsupported"][:300], "cost_usd": round(usd, 5), "model": llm.MODEL}
 
 
 DIST = ROOT / "app" / "web" / "dist"
