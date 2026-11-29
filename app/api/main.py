@@ -4,8 +4,10 @@ uvicorn app.api.main:app --port 8000   (from the repo root; serves app/web/dist 
 """
 import asyncio
 import json
+import os
 import queue
 import threading
+import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -63,6 +65,20 @@ def params(req: SolveRequest) -> dict:
 
 
 CACHE: dict[str, dict] = {}  # request JSON -> result. A dict, not lru_cache, so a streamed solve fills it too.
+SEED = os.environ.get("SEED_FILE")  # answers solved ahead by app.api.seed, for a host too slow to prove one live
+if SEED and Path(SEED).exists():
+    CACHE.update(json.loads(Path(SEED).read_text()))
+SEEDED = frozenset(CACHE)
+SOLVING = threading.BoundedSemaphore(int(os.environ.get("MAX_SOLVES", "4")))  # a solve holds a core: past this, say busy
+LOCK, RUNNING = threading.Lock(), {}  # request JSON -> an event set when its solve ends, so identical requests share one
+ASSIST_CAP = int(os.environ.get("ASSIST_DAILY_CAP", "0"))  # instructions a day over all visitors, for a public demo. 0: no cap
+ASKED = {"day": "", "n": 0}
+
+
+def key_of(req: SolveRequest) -> str:
+    """The cache key: the request with its excluded runs in one order, so one set of rules is solved once."""
+    runs = sorted(tuple(sorted(e)) for e in req.rules.banned_edges)
+    return req.model_copy(update={"rules": req.rules.model_copy(update={"banned_edges": runs})}).model_dump_json()
 
 
 def package(p: dict, req: SolveRequest, r: dict, h: dict | None, trace: list) -> dict:
@@ -93,14 +109,36 @@ def _solve(key: str, progress=None) -> dict:
     """progress(event) hears each design the solver finds and each bound sample; True from it stops the solve.
     Every proved result keeps its trace ([seconds, cost, bound] samples) and its steps (each design on the way), so a
     cached answer can still show and replay the solve."""
-    if key in CACHE:
-        return CACHE[key]
+    while True:
+        with LOCK:
+            if key in CACHE:
+                return CACHE[key]
+            other = RUNNING.get(key)
+            if other is None:
+                if not SOLVING.acquire(blocking=False):
+                    raise HTTPException(429, "The server is busy with other solves. Try again in a few seconds.")
+                mine = RUNNING[key] = threading.Event()
+                break
+        other.wait()  # the same rules are being solved for someone else: take that answer, or solve if it was not kept
+    try:
+        return _run(key, progress)
+    finally:
+        with LOCK:
+            del RUNNING[key]
+        mine.set()
+        SOLVING.release()
+
+
+def _run(key: str, progress) -> dict:
     req = SolveRequest.model_validate_json(key)
     p = params(req)
-    try:  # the heuristic sizes for build cost only, and gives up (raises) when rules disconnect the floor
-        h = heuristic(p) if req.objective == "build" else None
+    try:  # the heuristic gives up (raises) when rules disconnect the floor
+        quick = heuristic(p)
     except (ValueError, LookupError, nx.NetworkXException):
-        h = None
+        quick = None
+    # It sizes for build cost only: under the lifetime objective its design still starts the solver, which then has
+    # one to show in under a second instead of eight, but its cost is not a figure to report.
+    h = quick if req.objective == "build" else None
     trace: list = []
     steps: list = []  # each design on the way, cheapest last: what a replay of the solve shows
     stopped = False
@@ -130,8 +168,8 @@ def _solve(key: str, progress=None) -> dict:
             return stopped
 
         try:
-            r = solve(p, objective=req.objective, time_limit=req.time_limit, start=h["design"] if h and h["design"] else None,
-                      progress=hear)
+            r = solve(p, objective=req.objective, time_limit=req.time_limit,
+                      start=quick["design"] if quick and quick["design"] else None, progress=hear)
         except Exception as e:  # a rule set the tree heuristic cannot satisfy reaches here too
             raise HTTPException(500, f"solver failed: {e}") from e
     if stopped:
@@ -143,8 +181,8 @@ def _solve(key: str, progress=None) -> dict:
         if trace:  # close the trace on the final answer, so the chart ends where the result does
             trace.append([round(r["solver_seconds"], 2), r["cost_usd"], r.get("bound_usd")])
         out = {**package(p, req, r, h, trace), "steps": steps}
-    if len(CACHE) >= 64:
-        CACHE.pop(next(iter(CACHE)))
+    if len(CACHE) >= 64 + len(SEEDED):
+        CACHE.pop(next(k for k in CACHE if k not in SEEDED))
     CACHE[key] = out
     return out
 
@@ -170,7 +208,7 @@ def get_floor(fid: str) -> dict:
 @app.post("/api/solve")
 def post_solve(req: SolveRequest) -> dict:
     params(req)  # validate before the cache so a bad edge is a 422, never a cached error
-    return _solve(req.model_dump_json())
+    return _solve(key_of(req))
 
 
 @app.post("/api/solve/stream")
@@ -179,7 +217,7 @@ async def post_solve_stream(req: SolveRequest, request: Request) -> StreamingRes
     the heuristic and for each cheaper design, {"type": "bound", "point": [seconds, cost, bound]} about ten times a
     second, then {"type": "done", "solution"}. Closing the connection stops the solver."""
     params(req)
-    key = req.model_dump_json()
+    key = key_of(req)
 
     async def events():
         if key in CACHE:
@@ -285,6 +323,13 @@ def post_assist(req: AssistRequest) -> dict:
     """Words in, rules out. The reply is validated like any hand-entered rule set before the app may solve it."""
     if not llm.API_KEY:
         raise HTTPException(503, "The assistant is not set up on this server (MEP_ANTHROPIC_API_KEY is missing).")
+    if ASSIST_CAP:
+        today = time.strftime("%Y-%m-%d", time.gmtime())
+        if ASKED["day"] != today:
+            ASKED.update(day=today, n=0)
+        if ASKED["n"] >= ASSIST_CAP:
+            raise HTTPException(429, "The assistant has reached today's limit on this demo. The rules on the left still work.")
+        ASKED["n"] += 1
     f = floor(req.floor)
     text, runs = brief(f)
     cur = req.rules

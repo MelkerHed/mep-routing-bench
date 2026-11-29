@@ -92,3 +92,13 @@ without a key the rest of the app works and the box reports that it is off.
     python -m uvicorn app.api.main:app --port 8000     # open http://localhost:8000
 
 Tests: `pytest` (API, IFC schema and connectivity), `npm test` (unit), `npm run e2e` (Playwright end to end and axe).
+
+As one container, for a public demo:
+
+    docker build -t cable-design . && docker run -p 8000:8000 cable-design
+
+The build solves the opening scenarios ahead (`app/api/seed.py`), because a small shared instance cannot prove one in
+the time a visitor waits: measured with 0.1 CPU and 512 MB, a new rule gets its first design in about 7 s and stops
+at the 20 s limit within 5 % of the bound; with 0.5 CPU it is 1 s and a proof in 19 s. `MAX_SOLVES` limits solves
+running at once (the rest are told the server is busy) and `ASSIST_DAILY_CAP` limits the assistant's instructions a
+day over all visitors.

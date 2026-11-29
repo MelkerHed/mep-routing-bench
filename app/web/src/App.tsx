@@ -108,12 +108,14 @@ export default function App() {
   // Cost the other scenarios one at a time while the screen is idle, so the list compares them without a visit each.
   useEffect(() => {
     if (phase !== 'done') return
-    const next = book.list.map(requestOf).find(r => !(JSON.stringify(r) in summaries))
+    // Not the open scenario: the solve above is already on it, and a second request for the same rules would only wait on that one.
+    const open = JSON.stringify(request)
+    const next = book.list.map(requestOf).find(r => JSON.stringify(r) !== open && !(JSON.stringify(r) in summaries))
     if (!next) return
     const ac = new AbortController(), key = JSON.stringify(next)
     solve(next, ac.signal).then(r => setSummaries(m => ({ ...m, [key]: summarize(r) })), () => { if (!ac.signal.aborted) setSummaries(m => ({ ...m, [key]: null })) })
     return () => ac.abort()
-  }, [phase, book.list, summaries])
+  }, [phase, book.list, summaries, request])
 
   const solved = solution?.design ? (solution as Solved) : null
   // Play a finished solve back at a pace the eye can follow: each design the solver held, then the answer.

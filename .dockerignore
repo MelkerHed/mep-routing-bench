@@ -1,0 +1,11 @@
+**/node_modules
+**/dist
+**/__pycache__
+.git
+.env
+notes
+paper
+report
+experiments
+app/web/test-results
+app/web/playwright-report

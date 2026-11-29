@@ -163,3 +163,51 @@ def test_a_stopped_solve_is_not_kept():
     key = SolveRequest(objective="lifetime", time_limit=5).model_dump_json()
     r = _solve(key, lambda e: True)
     assert r["status"] == "stopped" and key not in CACHE
+
+
+def test_a_public_demo_caps_the_assistant_and_turns_away_solves_it_has_no_core_for(assistant, base, monkeypatch):
+    import threading
+
+    from app.api import main
+    monkeypatch.setattr(main, "ASSIST_CAP", 1)
+    monkeypatch.setattr(main, "ASKED", {"day": "", "n": 0})
+    assert c.post("/api/assist", json={"instruction": "south feeder only"}).status_code == 200
+    r = c.post("/api/assist", json={"instruction": "south feeder only"})
+    assert r.status_code == 429 and "today's limit" in r.json()["detail"]
+
+    monkeypatch.setattr(main, "SOLVING", threading.BoundedSemaphore(1))
+    main.SOLVING.acquire()  # the one core is taken
+    busy = c.post("/api/solve", json={"rules": {"min_size_mm2": 6}, "proof": False})
+    assert busy.status_code == 429 and "busy" in busy.json()["detail"]
+    assert c.post("/api/solve", json={}).status_code == 200  # an answer already held is still served
+
+
+def test_the_same_rules_are_solved_once_whatever_order_the_runs_were_excluded_in():
+    from app.api.main import Rules, SolveRequest, key_of
+    a = SolveRequest(rules=Rules(banned_edges=[("R", "T1_3"), ("T0_3", "T0_4")]))
+    b = SolveRequest(rules=Rules(banned_edges=[("T0_4", "T0_3"), ("T1_3", "R")]))
+    assert key_of(a) == key_of(b)
+
+
+def test_identical_requests_arriving_together_share_one_solve(monkeypatch):
+    import threading
+    import time
+
+    from app.api import main
+    runs = []
+
+    def slow(key, progress):
+        runs.append(key)
+        time.sleep(0.3)
+        main.CACHE[key] = {"status": "Optimal"}
+        return main.CACHE[key]
+
+    monkeypatch.setattr(main, "_run", slow)
+    monkeypatch.setattr(main, "CACHE", {})
+    got = []
+    threads = [threading.Thread(target=lambda: got.append(main._solve("same"))) for _ in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert runs == ["same"] and got == [{"status": "Optimal"}] * 3 and not main.RUNNING
