@@ -33,7 +33,7 @@ pytest -q
 python -m agent_pipeline.experiment exact   # exact | pure_llm | agent
 ```
 
-The `pure_llm` and `agent` methods need `ANTHROPIC_API_KEY`. The default model and effort are set in `bench/llm.py`. Override them with `BENCH_MODEL` and `BENCH_EFFORT`.
+The `pure_llm` and `agent` methods need an Anthropic key in `MEP_ANTHROPIC_API_KEY` (or `ANTHROPIC_API_KEY`). The default model and effort are set in `bench/llm.py`. Override them with `BENCH_MODEL` and `BENCH_EFFORT`.
 
 With `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_HOST` set, the run becomes a Langfuse experiment. Without them, it scores locally.
 
