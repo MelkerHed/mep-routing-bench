@@ -67,18 +67,37 @@ def design_rows(p, design):
 def build(case_id: str, objective: str) -> Path:
     case = {c["id"]: c for c in cases()}[case_id]
     p = params(case["truth"])
-    rows = design_rows(p, solve(p, objective=objective)["design"])
+    spaces = [{"name": rid, "long_name": room["name"], "rect": (x - w / 2, y - d / 2, w, d),
+               "props": {"Load_kW": room["kw"], "LoadCategory": room["category"],
+                         "VoltageDropLimit_pct": p["vdrop_pct"][room["category"]]}}
+              for rid, room in p["rooms"].items() for (w, d), (x, y) in [(ROOM_BOX[rid[:2]], xy(p, rid))]]
+    spaces += [{"name": name, "rect": (-6.0, y - 1.5, 61.0, 3.0), "inset": 0.0} for name, y in (("South corridor", 0.0), ("North corridor", 18.0))]
+    m = model(p, solve(p, objective=objective)["design"], spaces, "Level 1", riser_xy=RISER_XY)
+    out = Path(__file__).parent / "ifc" / f"floor_01_{case_id}_{objective}.ifc"
+    out.parent.mkdir(exist_ok=True)
+    m.header.file_name.name = out.name
+    m.write(str(out))
+    return out
+
+
+def model(p: dict, design: dict, spaces: list[dict], storey_name: str, riser_xy=None) -> ifcopenshell.file:
+    """spaces: [{"name", "long_name"?, "rect": (x, y, w, d), "props"?, "inset"?}]. Returns the IFC4 file in memory."""
+    rows = design_rows(p, design)
+    pos = (lambda n: riser_xy if n == p["riser"] else (p["nodes"][n]["x"], p["nodes"][n]["y"])) if riser_xy else \
+        (lambda n: (p["nodes"][n]["x"], p["nodes"][n]["y"]))
 
     m = ifcopenshell.api.project.create_file(version="IFC4")
+    m.header.file_name.author = ("Melker Hedlund",)
+    m.header.file_name.organization = ("mep-routing-bench",)
     project = ifcopenshell.api.root.create_entity(m, ifc_class="IfcProject", name="MEP routing bench")
     ifcopenshell.api.unit.assign_unit(m, units=[ifcopenshell.api.unit.add_si_unit(m, unit_type=t)
                                                 for t in ("LENGTHUNIT", "AREAUNIT", "VOLUMEUNIT")])  # metres, like the data
-    model = ifcopenshell.api.context.add_context(m, context_type="Model")
+    model_ctx = ifcopenshell.api.context.add_context(m, context_type="Model")
     body = ifcopenshell.api.context.add_context(m, context_type="Model", context_identifier="Body",
-                                                target_view="MODEL_VIEW", parent=model)
+                                                target_view="MODEL_VIEW", parent=model_ctx)
     site = ifcopenshell.api.root.create_entity(m, ifc_class="IfcSite", name="Demo site")
     bldg = ifcopenshell.api.root.create_entity(m, ifc_class="IfcBuilding", name="Demo building")
-    storey = ifcopenshell.api.root.create_entity(m, ifc_class="IfcBuildingStorey", name="Level 1")
+    storey = ifcopenshell.api.root.create_entity(m, ifc_class="IfcBuildingStorey", name=storey_name)
     ifcopenshell.api.aggregate.assign_object(m, relating_object=project, products=[site])
     ifcopenshell.api.aggregate.assign_object(m, relating_object=site, products=[bldg])
     ifcopenshell.api.aggregate.assign_object(m, relating_object=bldg, products=[storey])
@@ -94,30 +113,25 @@ def build(case_id: str, objective: str) -> Path:
         return product
 
     elements = []
-    for rid, room in p["rooms"].items():
-        w, d = ROOM_BOX[rid[:2]]
-        x, y = xy(p, rid)
-        s = ifcopenshell.api.root.create_entity(m, ifc_class="IfcSpace", name=rid)
-        s.LongName = room["name"]
-        place(s, sb.extrude(sb.rectangle(size=(w - 0.2, d - 0.2), position=(x - w / 2 + 0.1, y - d / 2 + 0.1)), 3.0),
-              {"Load_kW": room["kw"], "LoadCategory": room["category"],
-               "VoltageDropLimit_pct": p["vdrop_pct"][room["category"]]})
-        elements.append(s)
-    for name, y in (("South corridor", 0.0), ("North corridor", 18.0)):
-        s = ifcopenshell.api.root.create_entity(m, ifc_class="IfcSpace", name=name)
-        place(s, sb.extrude(sb.rectangle(size=(61.0, 3.0), position=(-6.0, y - 1.5)), 3.0))
+    for sp in spaces:
+        x, y, w, d = sp["rect"]
+        s = ifcopenshell.api.root.create_entity(m, ifc_class="IfcSpace", name=sp["name"])
+        if sp.get("long_name"):
+            s.LongName = sp["long_name"]
+        g = sp.get("inset", 0.1)  # rooms sit 0.1 m inside their walls; corridors fill their strip
+        place(s, sb.extrude(sb.rectangle(size=(w - 2 * g, d - 2 * g), position=(x + g, y + g)), 3.0), sp.get("props"))
         elements.append(s)
 
     board = ifcopenshell.api.root.create_entity(m, ifc_class="IfcElectricDistributionBoard", name="Riser panel",
                                                 predefined_type="DISTRIBUTIONBOARD")
-    rx, ry = RISER_XY
+    rx, ry = pos(p["riser"])
     place(board, sb.block(position=(rx - 0.4, ry - 1.4, 0.0), x_length=0.8, y_length=0.3, z_length=2.0),
           {"Voltage_V": p["voltage_v"], "PowerFactor": p["power_factor"]})
     elements.append(board)
 
     seg_of = {}
     for r in rows:
-        (x1, y1), (x2, y2) = xy(p, r["from"]), xy(p, r["to"])
+        (x1, y1), (x2, y2) = pos(r["from"]), pos(r["to"])
         path = sb.polyline([(x1, y1, CEILING), (x2, y2, CEILING)])
         seg = ifcopenshell.api.root.create_entity(m, ifc_class="IfcCableSegment", name=f"{r['from']}-{r['to']}",
                                                   predefined_type="CABLESEGMENT")
@@ -132,28 +146,18 @@ def build(case_id: str, objective: str) -> Path:
         pt = ifcopenshell.api.system.add_port(m, element=element)
         pt.FlowDirection, pt.PredefinedType, pt.SystemType = flow, "CABLE", "ELECTRICAL"
         return pt
-    sink_of = {p["riser"]: port(board, "SOURCE")}
-    for r in rows:  # rows are in tree order, parents first
-        seg = seg_of[r["to"]]
-        up = sink_of[r["from"]] if r["from"] == p["riser"] else port(seg_of[r["from"]], "SOURCE")
-        ifcopenshell.api.system.connect_port(m, port1=up, port2=port(seg, "SINK"), direction="SOURCE")
-        sink_of[r["to"]] = None
+    for r in rows:  # one source port per outgoing cable: an IFC port connects to exactly one other port
+        up = port(board if r["from"] == p["riser"] else seg_of[r["from"]], "SOURCE")
+        ifcopenshell.api.system.connect_port(m, port1=up, port2=port(seg_of[r["to"]], "SINK"), direction="SOURCE")
     system = ifcopenshell.api.system.add_system(m, ifc_class="IfcDistributionSystem")
-    system.Name, system.PredefinedType = "Level 1 power", "ELECTRICAL"
+    system.Name, system.PredefinedType = f"{storey_name} power", "ELECTRICAL"
     ifcopenshell.api.system.assign_system(m, products=[board, *seg_of.values()], system=system)
 
-    spaces = [e for e in elements if e.is_a("IfcSpace")]  # spaces are spatial, so they aggregate; elements are contained
-    ifcopenshell.api.aggregate.assign_object(m, relating_object=storey, products=spaces)
+    sps = [e for e in elements if e.is_a("IfcSpace")]  # spaces are spatial, so they aggregate; elements are contained
+    ifcopenshell.api.aggregate.assign_object(m, relating_object=storey, products=sps)
     ifcopenshell.api.spatial.assign_container(m, relating_structure=storey,
                                               products=[e for e in elements if not e.is_a("IfcSpace")])
-
-    out = Path(__file__).parent / "ifc" / f"floor_01_{case_id}_{objective}.ifc"
-    out.parent.mkdir(exist_ok=True)
-    m.header.file_name.name = out.name
-    m.header.file_name.author = ("Melker Hedlund",)
-    m.header.file_name.organization = ("mep-routing-bench",)
-    m.write(str(out))
-    return out
+    return m
 
 
 if __name__ == "__main__":

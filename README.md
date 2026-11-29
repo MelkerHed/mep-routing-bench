@@ -66,3 +66,17 @@ The pure LLM's two "cheaper" designs are cheaper only because they break the vol
 `benchmark_data/to_ifc.py` writes the test floor and a solved design to IFC4: rooms as `IfcSpace`, the panel as `IfcElectricDistributionBoard`, and each cable run as `IfcCableSegment` with its size, current and voltage drop as properties. Every cable has ports connected source to sink, and the panel and cables form one electrical `IfcDistributionSystem`, so an IFC tool can trace each room back to the panel. A test checks both files against the IFC4 schema and traces every cable to the panel. Two exports of the base case are in `benchmark_data/ifc/`: the design that is cheapest to build and the one that is cheapest to own. They open in FreeCAD or any IFC viewer.
 
 `viewer/ifc-3d.html` shows the same model in 3D in the browser, and `viewer/floor-viewer.html` shows the wiring on the floor plan. Both are single files: download one and open it, or view it through [htmlpreview](https://htmlpreview.github.io/?https://github.com/MelkerHed/mep-routing-bench/blob/main/viewer/ifc-3d.html).
+
+## The app
+
+A browser app over the same solver, verifier and IFC export, on a realistic office floor
+(`benchmark_data/office_floor.py`: 48 x 24 m plate, central core, ring corridor, ceiling trays, 32 circuits, 100 kW,
+illustrative DEMO loads). Change a voltage-drop limit, the smallest cable, or double-click a tray to ban it, and the
+design is re-solved: a heuristic design appears in under a second, then HiGHS proves it optimal (or shows the gap).
+The 3D tab renders the exported IFC4 file itself with web-ifc, so it shows what Revit or Bonsai would open.
+
+    pip install -r requirements.txt
+    cd app/web && npm ci && npm run build && cd ../..
+    python -m uvicorn app.api.main:app --port 8000     # open http://localhost:8000
+
+Tests: `pytest` (API, IFC schema and connectivity), `npm test` (unit), `npm run e2e` (Playwright end to end and axe).

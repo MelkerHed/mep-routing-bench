@@ -1,0 +1,1195 @@
+{
+ "voltage_v": 400,
+ "power_factor": 0.9,
+ "install_usd_m": 8.0,
+ "economics": {
+  "energy_usd_kwh": 0.12,
+  "loss_hours_per_year": 3000,
+  "discount_rate": 0.05,
+  "years": 25
+ },
+ "id": "office_floor",
+ "name": "Level 3, open-plan office (DEMO)",
+ "riser": "R",
+ "plate": {
+  "w": 48,
+  "d": 24
+ },
+ "nodes": {
+  "R": {
+   "x": 19.5,
+   "y": 12.0,
+   "kind": "riser"
+  },
+  "T0_0": {
+   "x": 3,
+   "y": 7.5,
+   "kind": "waypoint"
+  },
+  "T0_1": {
+   "x": 8,
+   "y": 7.5,
+   "kind": "waypoint"
+  },
+  "T0_2": {
+   "x": 12.5,
+   "y": 7.5,
+   "kind": "waypoint"
+  },
+  "T0_3": {
+   "x": 16.8,
+   "y": 7.5,
+   "kind": "waypoint"
+  },
+  "T0_4": {
+   "x": 20,
+   "y": 7.5,
+   "kind": "waypoint"
+  },
+  "T0_5": {
+   "x": 24,
+   "y": 7.5,
+   "kind": "waypoint"
+  },
+  "T0_6": {
+   "x": 28,
+   "y": 7.5,
+   "kind": "waypoint"
+  },
+  "T0_7": {
+   "x": 31.2,
+   "y": 7.5,
+   "kind": "waypoint"
+  },
+  "T0_8": {
+   "x": 36,
+   "y": 7.5,
+   "kind": "waypoint"
+  },
+  "T0_9": {
+   "x": 40.5,
+   "y": 7.5,
+   "kind": "waypoint"
+  },
+  "T0_10": {
+   "x": 45,
+   "y": 7.5,
+   "kind": "waypoint"
+  },
+  "T1_0": {
+   "x": 3,
+   "y": 16.2,
+   "kind": "waypoint"
+  },
+  "T1_1": {
+   "x": 8,
+   "y": 16.2,
+   "kind": "waypoint"
+  },
+  "T1_2": {
+   "x": 12.5,
+   "y": 16.2,
+   "kind": "waypoint"
+  },
+  "T1_3": {
+   "x": 16.8,
+   "y": 16.2,
+   "kind": "waypoint"
+  },
+  "T1_4": {
+   "x": 20,
+   "y": 16.2,
+   "kind": "waypoint"
+  },
+  "T1_5": {
+   "x": 24,
+   "y": 16.2,
+   "kind": "waypoint"
+  },
+  "T1_6": {
+   "x": 28,
+   "y": 16.2,
+   "kind": "waypoint"
+  },
+  "T1_7": {
+   "x": 31.2,
+   "y": 16.2,
+   "kind": "waypoint"
+  },
+  "T1_8": {
+   "x": 36,
+   "y": 16.2,
+   "kind": "waypoint"
+  },
+  "T1_9": {
+   "x": 40.5,
+   "y": 16.2,
+   "kind": "waypoint"
+  },
+  "T1_10": {
+   "x": 45,
+   "y": 16.2,
+   "kind": "waypoint"
+  },
+  "OP1-P": {
+   "x": 5.6,
+   "y": 3.3,
+   "kind": "room"
+  },
+  "OP1-L": {
+   "x": 10.4,
+   "y": 3.3,
+   "kind": "room"
+  },
+  "MR1-P": {
+   "x": 17.4,
+   "y": 3.3,
+   "kind": "room"
+  },
+  "MR1-L": {
+   "x": 18.6,
+   "y": 3.3,
+   "kind": "room"
+  },
+  "MR2-P": {
+   "x": 21.4,
+   "y": 3.3,
+   "kind": "room"
+  },
+  "MR2-L": {
+   "x": 22.6,
+   "y": 3.3,
+   "kind": "room"
+  },
+  "TEA-P": {
+   "x": 26.1,
+   "y": 3.3,
+   "kind": "room"
+  },
+  "TEA-L": {
+   "x": 27.9,
+   "y": 3.3,
+   "kind": "room"
+  },
+  "OP2-P": {
+   "x": 36.3,
+   "y": 3.3,
+   "kind": "room"
+  },
+  "OP2-L": {
+   "x": 41.7,
+   "y": 3.3,
+   "kind": "room"
+  },
+  "OP3-P": {
+   "x": 6.3,
+   "y": 20.7,
+   "kind": "room"
+  },
+  "OP3-L": {
+   "x": 11.7,
+   "y": 20.7,
+   "kind": "room"
+  },
+  "PRT-P": {
+   "x": 19.05,
+   "y": 20.7,
+   "kind": "room"
+  },
+  "PRT-L": {
+   "x": 19.95,
+   "y": 20.7,
+   "kind": "room"
+  },
+  "FOC-P": {
+   "x": 22.05,
+   "y": 20.7,
+   "kind": "room"
+  },
+  "FOC-L": {
+   "x": 22.95,
+   "y": 20.7,
+   "kind": "room"
+  },
+  "MR3-P": {
+   "x": 25.4,
+   "y": 20.7,
+   "kind": "room"
+  },
+  "MR3-L": {
+   "x": 26.6,
+   "y": 20.7,
+   "kind": "room"
+  },
+  "MR4-P": {
+   "x": 29.4,
+   "y": 20.7,
+   "kind": "room"
+  },
+  "MR4-L": {
+   "x": 30.6,
+   "y": 20.7,
+   "kind": "room"
+  },
+  "OP4-P": {
+   "x": 37.6,
+   "y": 20.7,
+   "kind": "room"
+  },
+  "OP4-L": {
+   "x": 42.4,
+   "y": 20.7,
+   "kind": "room"
+  },
+  "COL-P": {
+   "x": 5.46,
+   "y": 12.0,
+   "kind": "room"
+  },
+  "COL-L": {
+   "x": 10.14,
+   "y": 12.0,
+   "kind": "room"
+  },
+  "COM-P": {
+   "x": 34.36,
+   "y": 9.3,
+   "kind": "room"
+  },
+  "COM-L": {
+   "x": 36.04,
+   "y": 9.3,
+   "kind": "room"
+  },
+  "STO-L": {
+   "x": 34.36,
+   "y": 14.7,
+   "kind": "room"
+  },
+  "LAB-P": {
+   "x": 41.5,
+   "y": 12.0,
+   "kind": "room"
+  },
+  "LAB-L": {
+   "x": 44.5,
+   "y": 12.0,
+   "kind": "room"
+  },
+  "WC1-L": {
+   "x": 22.4,
+   "y": 12.0,
+   "kind": "room"
+  },
+  "LFT-P": {
+   "x": 26.05,
+   "y": 12.0,
+   "kind": "room"
+  },
+  "STR-L": {
+   "x": 28.7,
+   "y": 12.0,
+   "kind": "room"
+  }
+ },
+ "edges": [
+  [
+   "T0_0",
+   "T0_1",
+   5
+  ],
+  [
+   "T0_1",
+   "T0_2",
+   4.5
+  ],
+  [
+   "T0_2",
+   "T0_3",
+   4.3
+  ],
+  [
+   "T0_3",
+   "T0_4",
+   3.2
+  ],
+  [
+   "T0_4",
+   "T0_5",
+   4
+  ],
+  [
+   "T0_5",
+   "T0_6",
+   4
+  ],
+  [
+   "T0_6",
+   "T0_7",
+   3.2
+  ],
+  [
+   "T0_7",
+   "T0_8",
+   4.8
+  ],
+  [
+   "T0_8",
+   "T0_9",
+   4.5
+  ],
+  [
+   "T0_9",
+   "T0_10",
+   4.5
+  ],
+  [
+   "T1_0",
+   "T1_1",
+   5
+  ],
+  [
+   "T1_1",
+   "T1_2",
+   4.5
+  ],
+  [
+   "T1_2",
+   "T1_3",
+   4.3
+  ],
+  [
+   "T1_3",
+   "T1_4",
+   3.2
+  ],
+  [
+   "T1_4",
+   "T1_5",
+   4
+  ],
+  [
+   "T1_5",
+   "T1_6",
+   4
+  ],
+  [
+   "T1_6",
+   "T1_7",
+   3.2
+  ],
+  [
+   "T1_7",
+   "T1_8",
+   4.8
+  ],
+  [
+   "T1_8",
+   "T1_9",
+   4.5
+  ],
+  [
+   "T1_9",
+   "T1_10",
+   4.5
+  ],
+  [
+   "T0_0",
+   "T1_0",
+   8.7
+  ],
+  [
+   "T0_3",
+   "T1_3",
+   8.7
+  ],
+  [
+   "T0_7",
+   "T1_7",
+   8.7
+  ],
+  [
+   "T0_10",
+   "T1_10",
+   8.7
+  ],
+  [
+   "R",
+   "T0_3",
+   8.2
+  ],
+  [
+   "R",
+   "T1_3",
+   7.9
+  ],
+  [
+   "T0_1",
+   "OP1-P",
+   9.6
+  ],
+  [
+   "T1_1",
+   "OP1-P",
+   18.3
+  ],
+  [
+   "T0_2",
+   "OP1-L",
+   9.3
+  ],
+  [
+   "T1_2",
+   "OP1-L",
+   18.0
+  ],
+  [
+   "T0_3",
+   "MR1-P",
+   7.8
+  ],
+  [
+   "T0_4",
+   "MR1-L",
+   8.6
+  ],
+  [
+   "T0_4",
+   "MR2-P",
+   8.6
+  ],
+  [
+   "T0_5",
+   "MR2-L",
+   8.6
+  ],
+  [
+   "T0_6",
+   "TEA-P",
+   9.1
+  ],
+  [
+   "T0_6",
+   "TEA-L",
+   7.3
+  ],
+  [
+   "T0_8",
+   "OP2-P",
+   7.5
+  ],
+  [
+   "T1_8",
+   "OP2-P",
+   16.2
+  ],
+  [
+   "T0_9",
+   "OP2-L",
+   8.4
+  ],
+  [
+   "T1_9",
+   "OP2-L",
+   17.1
+  ],
+  [
+   "T1_1",
+   "OP3-P",
+   9.2
+  ],
+  [
+   "T0_1",
+   "OP3-P",
+   17.9
+  ],
+  [
+   "T1_2",
+   "OP3-L",
+   8.3
+  ],
+  [
+   "T0_2",
+   "OP3-L",
+   17.0
+  ],
+  [
+   "T1_4",
+   "PRT-P",
+   8.4
+  ],
+  [
+   "T1_4",
+   "PRT-L",
+   7.6
+  ],
+  [
+   "T1_5",
+   "FOC-P",
+   9.4
+  ],
+  [
+   "T1_5",
+   "FOC-L",
+   8.6
+  ],
+  [
+   "T1_5",
+   "MR3-P",
+   8.9
+  ],
+  [
+   "T1_6",
+   "MR3-L",
+   8.9
+  ],
+  [
+   "T1_6",
+   "MR4-P",
+   8.9
+  ],
+  [
+   "T1_7",
+   "MR4-L",
+   8.1
+  ],
+  [
+   "T1_8",
+   "OP4-P",
+   9.1
+  ],
+  [
+   "T0_8",
+   "OP4-P",
+   17.8
+  ],
+  [
+   "T1_9",
+   "OP4-L",
+   9.4
+  ],
+  [
+   "T0_9",
+   "OP4-L",
+   18.1
+  ],
+  [
+   "T1_0",
+   "COL-P",
+   9.7
+  ],
+  [
+   "T0_0",
+   "COL-P",
+   10.0
+  ],
+  [
+   "T1_1",
+   "COL-L",
+   9.3
+  ],
+  [
+   "T0_1",
+   "COL-L",
+   9.6
+  ],
+  [
+   "T0_8",
+   "COM-P",
+   6.4
+  ],
+  [
+   "T0_8",
+   "COM-L",
+   4.8
+  ],
+  [
+   "T1_8",
+   "STO-L",
+   6.1
+  ],
+  [
+   "T1_9",
+   "LAB-P",
+   8.2
+  ],
+  [
+   "T0_9",
+   "LAB-P",
+   8.5
+  ],
+  [
+   "T1_10",
+   "LAB-L",
+   7.7
+  ],
+  [
+   "T0_10",
+   "LAB-L",
+   8.0
+  ],
+  [
+   "T1_5",
+   "WC1-L",
+   8.8
+  ],
+  [
+   "T1_6",
+   "LFT-P",
+   9.1
+  ],
+  [
+   "T1_6",
+   "STR-L",
+   7.9
+  ]
+ ],
+ "cables": [
+  {
+   "size_mm2": 2.5,
+   "r_ohm_km": 7.41,
+   "amp_a": 24,
+   "cost_usd_m": 2.0
+  },
+  {
+   "size_mm2": 4,
+   "r_ohm_km": 4.61,
+   "amp_a": 32,
+   "cost_usd_m": 2.8
+  },
+  {
+   "size_mm2": 6,
+   "r_ohm_km": 3.08,
+   "amp_a": 41,
+   "cost_usd_m": 3.9
+  },
+  {
+   "size_mm2": 10,
+   "r_ohm_km": 1.83,
+   "amp_a": 57,
+   "cost_usd_m": 6.0
+  },
+  {
+   "size_mm2": 16,
+   "r_ohm_km": 1.15,
+   "amp_a": 76,
+   "cost_usd_m": 9.0
+  },
+  {
+   "size_mm2": 25,
+   "r_ohm_km": 0.727,
+   "amp_a": 101,
+   "cost_usd_m": 13.5
+  },
+  {
+   "size_mm2": 35,
+   "r_ohm_km": 0.524,
+   "amp_a": 125,
+   "cost_usd_m": 18.5
+  },
+  {
+   "size_mm2": 50,
+   "r_ohm_km": 0.387,
+   "amp_a": 151,
+   "cost_usd_m": 26.0
+  },
+  {
+   "size_mm2": 70,
+   "r_ohm_km": 0.268,
+   "amp_a": 192,
+   "cost_usd_m": 36.0
+  },
+  {
+   "size_mm2": 95,
+   "r_ohm_km": 0.193,
+   "amp_a": 232,
+   "cost_usd_m": 48.0
+  },
+  {
+   "size_mm2": 120,
+   "r_ohm_km": 0.153,
+   "amp_a": 269,
+   "cost_usd_m": 60.0
+  }
+ ],
+ "rooms": {
+  "OP1-P": {
+   "name": "Open plan south-west small power",
+   "kw": 2.6,
+   "category": "power",
+   "space": "OP1"
+  },
+  "OP1-L": {
+   "name": "Open plan south-west lighting",
+   "kw": 0.84,
+   "category": "lighting",
+   "space": "OP1"
+  },
+  "MR1-P": {
+   "name": "Meeting room 1 small power + AV",
+   "kw": 1.8,
+   "category": "power",
+   "space": "MR1"
+  },
+  "MR1-L": {
+   "name": "Meeting room 1 lighting",
+   "kw": 0.21,
+   "category": "lighting",
+   "space": "MR1"
+  },
+  "MR2-P": {
+   "name": "Meeting room 2 small power + AV",
+   "kw": 1.8,
+   "category": "power",
+   "space": "MR2"
+  },
+  "MR2-L": {
+   "name": "Meeting room 2 lighting",
+   "kw": 0.21,
+   "category": "lighting",
+   "space": "MR2"
+  },
+  "TEA-P": {
+   "name": "Tea point tea point (boiler, dishwasher)",
+   "kw": 12.0,
+   "category": "power",
+   "space": "TEA"
+  },
+  "TEA-L": {
+   "name": "Tea point lighting",
+   "kw": 0.32,
+   "category": "lighting",
+   "space": "TEA"
+  },
+  "OP2-P": {
+   "name": "Open plan south-east small power",
+   "kw": 3.0,
+   "category": "power",
+   "space": "OP2"
+  },
+  "OP2-L": {
+   "name": "Open plan south-east lighting",
+   "kw": 0.95,
+   "category": "lighting",
+   "space": "OP2"
+  },
+  "OP3-P": {
+   "name": "Open plan north-west small power",
+   "kw": 3.0,
+   "category": "power",
+   "space": "OP3"
+  },
+  "OP3-L": {
+   "name": "Open plan north-west lighting",
+   "kw": 0.95,
+   "category": "lighting",
+   "space": "OP3"
+  },
+  "PRT-P": {
+   "name": "Print and post printers",
+   "kw": 4.0,
+   "category": "power",
+   "space": "PRT"
+  },
+  "PRT-L": {
+   "name": "Print and post lighting",
+   "kw": 0.16,
+   "category": "lighting",
+   "space": "PRT"
+  },
+  "FOC-P": {
+   "name": "Focus rooms small power + AV",
+   "kw": 1.6,
+   "category": "power",
+   "space": "FOC"
+  },
+  "FOC-L": {
+   "name": "Focus rooms lighting",
+   "kw": 0.16,
+   "category": "lighting",
+   "space": "FOC"
+  },
+  "MR3-P": {
+   "name": "Meeting room 3 small power + AV",
+   "kw": 1.8,
+   "category": "power",
+   "space": "MR3"
+  },
+  "MR3-L": {
+   "name": "Meeting room 3 lighting",
+   "kw": 0.21,
+   "category": "lighting",
+   "space": "MR3"
+  },
+  "MR4-P": {
+   "name": "Meeting room 4 small power + AV",
+   "kw": 1.8,
+   "category": "power",
+   "space": "MR4"
+  },
+  "MR4-L": {
+   "name": "Meeting room 4 lighting",
+   "kw": 0.21,
+   "category": "lighting",
+   "space": "MR4"
+  },
+  "OP4-P": {
+   "name": "Open plan north-east small power",
+   "kw": 2.6,
+   "category": "power",
+   "space": "OP4"
+  },
+  "OP4-L": {
+   "name": "Open plan north-east lighting",
+   "kw": 0.84,
+   "category": "lighting",
+   "space": "OP4"
+  },
+  "COL-P": {
+   "name": "Collaboration zone small power",
+   "kw": 4.2,
+   "category": "power",
+   "space": "COL"
+  },
+  "COL-L": {
+   "name": "Collaboration zone lighting",
+   "kw": 1.35,
+   "category": "lighting",
+   "space": "COL"
+  },
+  "COM-P": {
+   "name": "Comms room comms racks + cooling",
+   "kw": 30.2,
+   "category": "power",
+   "space": "COM"
+  },
+  "COM-L": {
+   "name": "Comms room lighting",
+   "kw": 0.24,
+   "category": "lighting",
+   "space": "COM"
+  },
+  "STO-L": {
+   "name": "Store lighting",
+   "kw": 0.24,
+   "category": "lighting",
+   "space": "STO"
+  },
+  "LAB-P": {
+   "name": "Lab benches",
+   "kw": 6.5,
+   "category": "power",
+   "space": "LAB"
+  },
+  "LAB-L": {
+   "name": "Lab lighting",
+   "kw": 0.86,
+   "category": "lighting",
+   "space": "LAB"
+  },
+  "WC1-L": {
+   "name": "WCs lighting",
+   "kw": 0.19,
+   "category": "lighting",
+   "space": "WC1"
+  },
+  "LFT-P": {
+   "name": "Lifts lift motor room",
+   "kw": 15.0,
+   "category": "power",
+   "space": "LFT"
+  },
+  "STR-L": {
+   "name": "Stair lighting",
+   "kw": 0.1,
+   "category": "lighting",
+   "space": "STR"
+  }
+ },
+ "spaces": [
+  {
+   "id": "OP1",
+   "name": "Open plan south-west",
+   "x": 0,
+   "y": 0,
+   "w": 16,
+   "d": 6.6,
+   "area_m2": 105.6,
+   "loads": [
+    "OP1-P",
+    "OP1-L"
+   ]
+  },
+  {
+   "id": "MR1",
+   "name": "Meeting room 1",
+   "x": 16,
+   "y": 0,
+   "w": 4,
+   "d": 6.6,
+   "area_m2": 26.4,
+   "loads": [
+    "MR1-P",
+    "MR1-L"
+   ]
+  },
+  {
+   "id": "MR2",
+   "name": "Meeting room 2",
+   "x": 20,
+   "y": 0,
+   "w": 4,
+   "d": 6.6,
+   "area_m2": 26.4,
+   "loads": [
+    "MR2-P",
+    "MR2-L"
+   ]
+  },
+  {
+   "id": "TEA",
+   "name": "Tea point",
+   "x": 24,
+   "y": 0,
+   "w": 6,
+   "d": 6.6,
+   "area_m2": 39.6,
+   "loads": [
+    "TEA-P",
+    "TEA-L"
+   ]
+  },
+  {
+   "id": "OP2",
+   "name": "Open plan south-east",
+   "x": 30,
+   "y": 0,
+   "w": 18,
+   "d": 6.6,
+   "area_m2": 118.8,
+   "loads": [
+    "OP2-P",
+    "OP2-L"
+   ]
+  },
+  {
+   "id": "OP3",
+   "name": "Open plan north-west",
+   "x": 0,
+   "y": 17.4,
+   "w": 18,
+   "d": 6.6,
+   "area_m2": 118.8,
+   "loads": [
+    "OP3-P",
+    "OP3-L"
+   ]
+  },
+  {
+   "id": "PRT",
+   "name": "Print and post",
+   "x": 18,
+   "y": 17.4,
+   "w": 3,
+   "d": 6.6,
+   "area_m2": 19.8,
+   "loads": [
+    "PRT-P",
+    "PRT-L"
+   ]
+  },
+  {
+   "id": "FOC",
+   "name": "Focus rooms",
+   "x": 21,
+   "y": 17.4,
+   "w": 3,
+   "d": 6.6,
+   "area_m2": 19.8,
+   "loads": [
+    "FOC-P",
+    "FOC-L"
+   ]
+  },
+  {
+   "id": "MR3",
+   "name": "Meeting room 3",
+   "x": 24,
+   "y": 17.4,
+   "w": 4,
+   "d": 6.6,
+   "area_m2": 26.4,
+   "loads": [
+    "MR3-P",
+    "MR3-L"
+   ]
+  },
+  {
+   "id": "MR4",
+   "name": "Meeting room 4",
+   "x": 28,
+   "y": 17.4,
+   "w": 4,
+   "d": 6.6,
+   "area_m2": 26.4,
+   "loads": [
+    "MR4-P",
+    "MR4-L"
+   ]
+  },
+  {
+   "id": "OP4",
+   "name": "Open plan north-east",
+   "x": 32,
+   "y": 17.4,
+   "w": 16,
+   "d": 6.6,
+   "area_m2": 105.6,
+   "loads": [
+    "OP4-P",
+    "OP4-L"
+   ]
+  },
+  {
+   "id": "COL",
+   "name": "Collaboration zone",
+   "x": 0,
+   "y": 6.6,
+   "w": 15.6,
+   "d": 10.8,
+   "area_m2": 168.5,
+   "loads": [
+    "COL-P",
+    "COL-L"
+   ]
+  },
+  {
+   "id": "COM",
+   "name": "Comms room",
+   "x": 32.4,
+   "y": 6.6,
+   "w": 5.6,
+   "d": 5.4,
+   "area_m2": 30.2,
+   "loads": [
+    "COM-P",
+    "COM-L"
+   ]
+  },
+  {
+   "id": "STO",
+   "name": "Store",
+   "x": 32.4,
+   "y": 12,
+   "w": 5.6,
+   "d": 5.4,
+   "area_m2": 30.2,
+   "loads": [
+    "STO-L"
+   ]
+  },
+  {
+   "id": "LAB",
+   "name": "Lab",
+   "x": 38,
+   "y": 6.6,
+   "w": 10,
+   "d": 10.8,
+   "area_m2": 108.0,
+   "loads": [
+    "LAB-P",
+    "LAB-L"
+   ]
+  },
+  {
+   "id": "RSR",
+   "name": "Riser cupboard",
+   "x": 18,
+   "y": 9,
+   "w": 3,
+   "d": 6,
+   "area_m2": 18,
+   "loads": []
+  },
+  {
+   "id": "WC1",
+   "name": "WCs",
+   "x": 21,
+   "y": 9,
+   "w": 4,
+   "d": 6,
+   "area_m2": 24,
+   "loads": [
+    "WC1-L"
+   ]
+  },
+  {
+   "id": "LFT",
+   "name": "Lifts",
+   "x": 25,
+   "y": 9,
+   "w": 3,
+   "d": 6,
+   "area_m2": 18,
+   "loads": [
+    "LFT-P"
+   ]
+  },
+  {
+   "id": "STR",
+   "name": "Stair",
+   "x": 28,
+   "y": 9,
+   "w": 2,
+   "d": 6,
+   "area_m2": 12,
+   "loads": [
+    "STR-L"
+   ]
+  },
+  {
+   "id": "CS",
+   "name": "South corridor",
+   "x": 15.6,
+   "y": 6.6,
+   "w": 16.8,
+   "d": 2.4,
+   "area_m2": 40.3,
+   "loads": [],
+   "corridor": true
+  },
+  {
+   "id": "CN",
+   "name": "North corridor",
+   "x": 15.6,
+   "y": 15,
+   "w": 16.8,
+   "d": 2.4,
+   "area_m2": 40.3,
+   "loads": [],
+   "corridor": true
+  },
+  {
+   "id": "CW",
+   "name": "West corridor",
+   "x": 15.6,
+   "y": 9,
+   "w": 2.4,
+   "d": 6,
+   "area_m2": 14.4,
+   "loads": [],
+   "corridor": true
+  },
+  {
+   "id": "CE",
+   "name": "East corridor",
+   "x": 30,
+   "y": 9,
+   "w": 2.4,
+   "d": 6,
+   "area_m2": 14.4,
+   "loads": [],
+   "corridor": true
+  }
+ ]
+}
