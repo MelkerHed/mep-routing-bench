@@ -1,6 +1,7 @@
 """Scaling experiment for paper chapter 3: solve time and proven gap as the floor grows.
 
-python -m experiments.scaling [time_limit_s]   -> experiments/scaling.json (read by the paper; no re-solve on render)
+python -m experiments.scaling [time_limit_s] [formulation ...]  -> experiments/scaling.json (read by the paper)
+Rows for the named formulations are replaced; rows for the others are kept, so one formulation can be rerun alone.
 """
 import json
 import sys
@@ -14,11 +15,15 @@ from benchmark_data.scale import generate
 SIZES = [(3, 1), (3, 2), (4, 3), (5, 5), (10, 5)]  # 12, 24, 48, 100, 200 rooms
 
 
-def run(time_limit: float) -> list[dict]:
+FORMULATIONS = {"all three": CUTS, "no cuts": frozenset(), "one flow per room": CUTS | {"mc"}}
+
+
+def run(time_limit: float, names=tuple(FORMULATIONS)) -> list[dict]:
     rows = []
     for spine, depth in SIZES:
         p = generate(spine, depth)
-        for name, cuts in (("all three", CUTS), ("no cuts", frozenset())):
+        for name in names:
+            cuts = FORMULATIONS[name]
             if name == "no cuts" and len(p["rooms"]) > 24:
                 continue  # the weak formulation already loses at 24 rooms; spend the time on bigger floors
             t = time.perf_counter()
@@ -34,5 +39,7 @@ def run(time_limit: float) -> list[dict]:
 
 
 if __name__ == "__main__":
-    out = run(float(sys.argv[1]) if len(sys.argv) > 1 else 600)
-    Path(__file__).with_name("scaling.json").write_text(json.dumps(out, indent=1))
+    names = tuple(sys.argv[2:]) or tuple(FORMULATIONS)
+    out = Path(__file__).with_name("scaling.json")
+    kept = [r for r in json.loads(out.read_text()) if r["cuts"] not in names] if out.exists() else []
+    out.write_text(json.dumps(kept + run(float(sys.argv[1]) if len(sys.argv) > 1 else 600, names), indent=1))

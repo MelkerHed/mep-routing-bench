@@ -3,7 +3,7 @@ import copy
 import pytest
 
 from agent_pipeline import agent
-from baselines.exact_milp import solve
+from baselines.exact_milp import CUTS, solve
 from bench.data import cases, floor, params
 from bench.physics import swamee_jain
 from bench.verify import verify
@@ -64,6 +64,16 @@ def test_cuts_keep_the_optimum_and_raise_the_lp_bound():
         p = params(c["truth"])
         assert solve(p)["cost_usd"] == pytest.approx(solve(p, cuts=frozenset())["cost_usd"], abs=0.01)
         assert solve(p, relax=True)["cost_usd"] > solve(p, relax=True, cuts=frozenset())["cost_usd"]
+
+
+def test_one_flow_per_room_keeps_the_optimum_and_tightens_the_lp():
+    mc = CUTS | {"mc"}
+    for c in cases():
+        p = params(c["truth"])
+        r = solve(p, cuts=mc)
+        assert r["cost_usd"] == pytest.approx(solve(p)["cost_usd"], abs=0.01)
+        assert verify(p, r["design"])["errors"] == []
+        assert solve(p, relax=True, cuts=mc)["cost_usd"] > solve(p, relax=True)["cost_usd"]
 
 
 def test_formulation_derivations_hold():

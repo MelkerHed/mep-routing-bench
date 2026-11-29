@@ -14,6 +14,8 @@ Objective: min sum L (cost_s + install) y[a,s].
 Valid inequalities (paper/02-formulation.qmd, Propositions 3-5): f <= min(amp_s, total demand) y ("cap"),
 exactly one cable into each room ("room"), and a cable leaves a waypoint only if one enters it ("chain").
 They leave Z* unchanged and lift the LP bound from about 50 % below Z* to about 8 % below.
+"mc" adds one flow per room (Magnanti & Wong 1984): g[r,a] <= d_r y_a. It halves the LP gap on floor_01
+but makes the model |rooms| times larger, and loses on the generated floors (experiments/scaling.json).
 """
 import math
 import time
@@ -78,6 +80,19 @@ def solve(p: dict, relax: bool = False, cuts: frozenset = CUTS, objective: str =
                     h.addConstr(y[k] <= y_in)
         if n in rooms:
             h.addConstr(u_var[n] <= p["vdrop_pct"][rooms[n]["category"]])
+    if "mc" in cuts:  # one flow per room (paper/03): g[r,a] <= d_r y_a, sum_r g[r,a] = sum_s f[a,s]
+        arc_y = {(a, b): sum(y[(a, b, c["size_mm2"])] for c in sizes) for a, b, _ in arcs}
+        g = {(r, a): h.addVariable(lb=0, ub=demand[r]) for r in rooms for a in arc_y}
+        for r in rooms:
+            for a in arc_y:
+                h.addConstr(g[r, a] <= demand[r] * arc_y[a])
+            for n in p["nodes"]:
+                if n == p["riser"]:
+                    continue
+                net = sum(g[r, a] for a in arc_y if a[1] == n) - sum(g[r, a] for a in arc_y if a[0] == n)
+                h.addConstr(net == (demand[r] if n == r else 0.0))
+        for a in arc_y:
+            h.addConstr(sum(g[r, a] for r in rooms) - sum(f[(*a, c["size_mm2"])] for c in sizes) == 0)
     cab = {c["size_mm2"]: c for c in sizes}
     for a, b, L in arcs:
         ks = [(a, b, c["size_mm2"]) for c in sizes]

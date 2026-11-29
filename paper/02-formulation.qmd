@@ -255,6 +255,7 @@ The test floor has 12 rooms. A real storey has hundreds. We generated floors wit
 import json
 from pathlib import Path
 res = pd.DataFrame(json.loads(Path("../experiments/scaling.json").read_text()))
+res = res[res.cuts != "one flow per room"]  # chapter 3 reports that formulation
 res = res.rename(columns={"cost_usd": "best design ($)", "bound_usd": "proven bound ($)", "gap_pct": "gap (%)"})
 res[["rooms", "cuts", "status", "best design ($)", "proven bound ($)", "gap (%)", "seconds"]].fillna("–").set_index(["rooms", "cuts"])
 ```
