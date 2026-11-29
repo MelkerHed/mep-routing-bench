@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test floor wiring</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Spectral:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a technical figure from a journal
+   IDEA an electrician's floor plan with the cable schedule beside it
+   PICTURE the floor plan, cables drawn to size, the path to one room lit up
+   COLOUR white, ink, ultramarine for cables, one hot orange for the selected path
+   TYPE Spectral for titles and figures, Inter for text
+   LAYOUT laptop: plan left (2/3), inspector right; phone: title, plan, inspector */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d0e18);--ink:light-dark(#14110f,#ecebf3);--mute:light-dark(#5d5a66,#a3a1b3);--line:light-dark(#e3e2ea,#262838);--room:light-dark(#f3f3f8,#171a2a);--lit:light-dark(#fff6d6,#2a2615);--cab:light-dark(#1d2bd8,#7d8cff);--hot:#f0561d;--bad:#d11a2a}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(20px,3vw,40px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px));max-width:1320px;margin:0 auto}
+h1{font:600 clamp(30px,4vw,44px)/1.05 Spectral,Georgia,serif;letter-spacing:-.02em;margin:0 0 6px}
+.lede{color:var(--mute);margin:0 0 18px;max-width:68ch}
+.bar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin-bottom:14px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;padding:3px}
+.seg button{font:500 14px Inter,sans-serif;border:0;background:none;color:var(--ink);padding:8px 14px;border-radius:999px;cursor:pointer;min-height:36px}
+.seg button:hover{background:var(--room)}
+.seg button[aria-pressed=true]{background:var(--cab);color:#fff}
+.seg button:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(9em,1fr));gap:12px;margin-bottom:16px}
+.stat{border-top:2px solid var(--ink);padding-top:6px}
+.stat b{display:block;font:600 clamp(22px,2.6vw,30px)/1.1 Spectral,serif;white-space:nowrap}
+.stat span{font-size:13px;color:var(--mute)}
+.main{display:grid;gap:24px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:960px){.main{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}}
+.fig{position:relative;aspect-ratio:62/34;min-height:240px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{font:12px Inter,sans-serif;fill:var(--mute);paint-order:stroke;stroke:var(--bg);stroke-width:4px}
+.key{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--mute);margin-top:8px;align-items:center}
+.key i{display:inline-block;vertical-align:middle;margin-right:6px;background:var(--cab);border-radius:2px}
+aside h2{font:600 22px/1.2 Spectral,serif;margin:0 0 4px}
+aside p{margin:0 0 12px;color:var(--mute);font-size:14px}
+table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+th{text-align:left;font-weight:500;color:var(--mute);border-bottom:1px solid var(--line);padding:5px 4px}
+td{border-bottom:1px solid var(--line);padding:6px 4px;white-space:nowrap}
+td.n,th.n{text-align:right}
+.meter{height:10px;background:var(--room);border-radius:5px;margin:12px 0 4px;position:relative;overflow:hidden}
+.meter div{height:100%;background:var(--hot);border-radius:5px}
+.note{font-size:13px;color:var(--mute);margin-top:18px}
+.ok{color:var(--cab)}.over{color:var(--bad)}
+</style>
+
+<div class="band">
+  <h1>How the cables reach every room</h1>
+  <p class="lede">The solver's real designs for our 12-room test floor. Thicker lines are bigger cables, and darker means the cable is closer to its current rating. Tap a room to follow its supply from the riser, or tap a cable to read it.</p>
+  <div class="bar">
+    <div class="seg" id="case" role="group" aria-label="Case">
+      <button data-v="base" aria-pressed="true">Base</button><button data-v="clash" aria-pressed="false">Banned corridor</button><button data-v="strict" aria-pressed="false">Strict rules</button>
+    </div>
+    <div class="seg" id="obj" role="group" aria-label="Objective">
+      <button data-v="build" aria-pressed="true">Cheapest to build</button><button data-v="lifetime" aria-pressed="false">Cheapest to own</button>
+    </div>
+  </div>
+  <div class="stats" id="stats"></div>
+  <div class="main">
+    <div>
+      <div class="fig" id="fig"></div>
+      <div class="key" id="key"></div>
+    </div>
+    <aside id="insp" aria-live="polite"></aside>
+  </div>
+  <p class="note">Schematic, illustrative demo data: 400 V three-phase, power factor 0.9, voltage drop per IEC 60364-5-52 Annex G. Loss and 25-year cost use $0.12/kWh, 3,000 h a year and a 5 % discount rate.</p>
+</div>
+
+<script>
+{
+const D = {"nodes":{"R":{"x":0,"y":-4,"kind":"riser"},"S1":{"x":0,"y":0,"kind":"waypoint"},"N1":{"x":0,"y":18,"kind":"waypoint"},"RS1":{"x":0,"y":-6,"kind":"room"},"RM1":{"x":0,"y":9,"kind":"room"},"S2":{"x":10,"y":0,"kind":"waypoint"},"N2":{"x":10,"y":18,"kind":"waypoint"},"RS2":{"x":10,"y":-6,"kind":"room"},"RM2":{"x":10,"y":9,"kind":"room"},"S3":{"x":20,"y":0,"kind":"waypoint"},"N3":{"x":20,"y":18,"kind":"waypoint"},"RS3":{"x":20,"y":-6,"kind":"room"},"RM3":{"x":20,"y":9,"kind":"room"},"S4":{"x":30,"y":0,"kind":"waypoint"},"N4":{"x":30,"y":18,"kind":"waypoint"},"RS4":{"x":30,"y":-6,"kind":"room"},"RM4":{"x":30,"y":9,"kind":"room"},"S5":{"x":40,"y":0,"kind":"waypoint"},"N5":{"x":40,"y":18,"kind":"waypoint"},"RS5":{"x":40,"y":-6,"kind":"room"},"RM5":{"x":40,"y":9,"kind":"room"},"S6":{"x":50,"y":0,"kind":"waypoint"},"N6":{"x":50,"y":18,"kind":"waypoint"},"RS6":{"x":50,"y":-6,"kind":"room"},"RM6":{"x":50,"y":9,"kind":"room"}},"edges":[["R","S1",4],["S1","RS1",6],["S1","RM1",9],["N1","RM1",9],["S2","RS2",6],["S2","RM2",9],["N2","RM2",9],["S1","S2",10],["N1","N2",10],["S3","RS3",6],["S3","RM3",9],["N3","RM3",9],["S2","S3",10],["N2","N3",10],["S4","RS4",6],["S4","RM4",9],["N4","RM4",9],["S3","S4",10],["N3","N4",10],["S5","RS5",6],["S5","RM5",9],["N5","RM5",9],["S4","S5",10],["N4","N5",10],["S6","RS6",6],["S6","RM6",9],["N6","RM6",9],["S5","S6",10],["N5","N6",10],["S1","N1",18],["S6","N6",18]],"rooms":{"RS1":{"name":"Office","kw":3.0,"category":"power"},"RM1":{"name":"Lab","kw":8.0,"category":"power"},"RS2":{"name":"Lighting zone","kw":1.5,"category":"lighting"},"RM2":{"name":"Server room","kw":12.0,"category":"power"},"RS3":{"name":"Office","kw":3.0,"category":"power"},"RM3":{"name":"Lab","kw":8.0,"category":"power"},"RS4":{"name":"Lighting zone","kw":1.5,"category":"lighting"},"RM4":{"name":"Server room","kw":12.0,"category":"power"},"RS5":{"name":"Office","kw":3.0,"category":"power"},"RM5":{"name":"Lab","kw":8.0,"category":"power"},"RS6":{"name":"Lighting zone","kw":1.5,"category":"lighting"},"RM6":{"name":"Server room","kw":12.0,"category":"power"}},"designs":{"base|build":{"arcs":[{"a":"R","b":"S1","s":35,"I":117.88,"amp":125,"L":4,"dd":0.127,"d":0.127,"w":109.2,"usd":106.0},{"a":"S1","b":"RS1","s":2.5,"I":4.81,"amp":24,"L":6,"dd":0.105,"d":0.232,"w":3.9,"usd":60.0},{"a":"S1","b":"RM1","s":2.5,"I":12.83,"amp":24,"L":9,"dd":0.419,"d":0.546,"w":41.2,"usd":90.0},{"a":"S1","b":"S2","s":25,"I":100.23,"amp":101,"L":10,"dd":0.37,"d":0.498,"w":273.9,"usd":215.0},{"a":"S2","b":"RS2","s":2.5,"I":2.41,"amp":24,"L":6,"dd":0.052,"d":0.55,"w":1.0,"usd":60.0},{"a":"S2","b":"RM2","s":2.5,"I":19.25,"amp":24,"L":9,"dd":0.628,"d":1.125,"w":92.6,"usd":90.0},{"a":"S2","b":"S3","s":25,"I":78.58,"amp":101,"L":10,"dd":0.29,"d":0.788,"w":168.4,"usd":215.0},{"a":"S3","b":"RS3","s":2.5,"I":4.81,"amp":24,"L":6,"dd":0.105,"d":0.892,"w":3.9,"usd":60.0},{"a":"S3","b":"RM3","s":2.5,"I":12.83,"amp":24,"L":9,"dd":0.419,"d":1.206,"w":41.2,"usd":90.0},{"a":"S3","b":"S4","s":16,"I":60.94,"amp":76,"L":10,"dd":0.351,"d":1.138,"w":160.2,"usd":170.0},{"a":"S4","b":"RS4","s":2.5,"I":2.41,"amp":24,"L":6,"dd":0.052,"d":1.191,"w":1.0,"usd":60.0},{"a":"S4","b":"RM4","s":2.5,"I":19.25,"amp":24,"L":9,"dd":0.628,"d":1.766,"w":92.6,"usd":90.0},{"a":"S4","b":"S5","s":6,"I":39.29,"amp":41,"L":10,"dd":0.595,"d":1.734,"w":178.3,"usd":119.0},{"a":"S5","b":"RS5","s":2.5,"I":4.81,"amp":24,"L":6,"dd":0.105,"d":1.838,"w":3.9,"usd":60.0},{"a":"S5","b":"RM5","s":2.5,"I":12.83,"amp":24,"L":9,"dd":0.419,"d":2.152,"w":41.2,"usd":90.0},{"a":"S5","b":"S6","s":2.5,"I":21.65,"amp":24,"L":10,"dd":0.785,"d":2.519,"w":130.3,"usd":100.0},{"a":"S6","b":"RS6","s":2.5,"I":2.41,"amp":24,"L":6,"dd":0.052,"d":2.571,"w":1.0,"usd":60.0},{"a":"S6","b":"RM6","s":2.5,"I":19.25,"amp":24,"L":9,"dd":0.628,"d":3.146,"w":92.6,"usd":90.0}],"cost":1825.0,"loss":1436.1,"life":9111.29,"worst":3.146,"banned":[],"limits":{"lighting":3.0,"power":5.0},"min":0},"base|lifetime":{"arcs":[{"a":"R","b":"S1","s":70,"I":117.88,"amp":192,"L":4,"dd":0.069,"d":0.069,"w":55.9,"usd":176.0},{"a":"S1","b":"RS1","s":4,"I":4.81,"amp":32,"L":6,"dd":0.065,"d":0.134,"w":2.4,"usd":64.8},{"a":"S1","b":"RM1","s":10,"I":12.83,"amp":57,"L":9,"dd":0.105,"d":0.173,"w":10.2,"usd":126.0},{"a":"S1","b":"S2","s":70,"I":100.23,"amp":192,"L":10,"dd":0.146,"d":0.215,"w":101.0,"usd":440.0},{"a":"S2","b":"RS2","s":2.5,"I":2.41,"amp":24,"L":6,"dd":0.052,"d":0.267,"w":1.0,"usd":60.0},{"a":"S2","b":"RM2","s":16,"I":19.25,"amp":76,"L":9,"dd":0.1,"d":0.314,"w":14.4,"usd":153.0},{"a":"S2","b":"S3","s":70,"I":78.58,"amp":192,"L":10,"dd":0.114,"d":0.329,"w":62.1,"usd":440.0},{"a":"S3","b":"RS3","s":4,"I":4.81,"amp":32,"L":6,"dd":0.065,"d":0.394,"w":2.4,"usd":64.8},{"a":"S3","b":"RM3","s":10,"I":12.83,"amp":57,"L":9,"dd":0.105,"d":0.434,"w":10.2,"usd":126.0},{"a":"S3","b":"S4","s":50,"I":60.94,"amp":151,"L":10,"dd":0.124,"d":0.453,"w":53.9,"usd":340.0},{"a":"S4","b":"RS4","s":2.5,"I":2.41,"amp":24,"L":6,"dd":0.052,"d":0.506,"w":1.0,"usd":60.0},{"a":"S4","b":"RM4","s":16,"I":19.25,"amp":76,"L":9,"dd":0.1,"d":0.553,"w":14.4,"usd":153.0},{"a":"S4","b":"S5","s":35,"I":39.29,"amp":125,"L":10,"dd":0.106,"d":0.559,"w":30.3,"usd":265.0},{"a":"S5","b":"RS5","s":4,"I":4.81,"amp":32,"L":6,"dd":0.065,"d":0.625,"w":2.4,"usd":64.8},{"a":"S5","b":"RM5","s":10,"I":12.83,"amp":57,"L":9,"dd":0.105,"d":0.664,"w":10.2,"usd":126.0},{"a":"S5","b":"S6","s":16,"I":21.65,"amp":76,"L":10,"dd":0.125,"d":0.684,"w":20.2,"usd":170.0},{"a":"S6","b":"RS6","s":2.5,"I":2.41,"amp":24,"L":6,"dd":0.052,"d":0.736,"w":1.0,"usd":60.0},{"a":"S6","b":"RM6","s":16,"I":19.25,"amp":76,"L":9,"dd":0.1,"d":0.784,"w":14.4,"usd":153.0}],"cost":3042.4,"loss":407.1,"life":5107.77,"worst":0.784,"banned":[],"limits":{"lighting":3.0,"power":5.0},"min":0},"clash|build":{"arcs":[{"a":"R","b":"S1","s":35,"I":117.88,"amp":125,"L":4,"dd":0.127,"d":0.127,"w":109.2,"usd":106.0},{"a":"S1","b":"RS1","s":2.5,"I":4.81,"amp":24,"L":6,"dd":0.105,"d":0.232,"w":3.9,"usd":60.0},{"a":"S1","b":"RM1","s":2.5,"I":12.83,"amp":24,"L":9,"dd":0.419,"d":0.546,"w":41.2,"usd":90.0},{"a":"S1","b":"S2","s":6,"I":39.29,"amp":41,"L":10,"dd":0.595,"d":0.723,"w":178.3,"usd":119.0},{"a":"S1","b":"N1","s":16,"I":60.94,"amp":76,"L":18,"dd":0.631,"d":0.759,"w":288.3,"usd":306.0},{"a":"S2","b":"RS2","s":2.5,"I":2.41,"amp":24,"L":6,"dd":0.052,"d":0.775,"w":1.0,"usd":60.0},{"a":"S2","b":"RM2","s":2.5,"I":19.25,"amp":24,"L":9,"dd":0.628,"d":1.351,"w":92.6,"usd":90.0},{"a":"S2","b":"S3","s":2.5,"I":17.64,"amp":24,"L":10,"dd":0.639,"d":1.362,"w":86.5,"usd":100.0},{"a":"N1","b":"N2","s":16,"I":60.94,"amp":76,"L":10,"dd":0.351,"d":1.109,"w":160.2,"usd":170.0},{"a":"S3","b":"RS3","s":2.5,"I":4.81,"amp":24,"L":6,"dd":0.105,"d":1.467,"w":3.9,"usd":60.0},{"a":"S3","b":"RM3","s":2.5,"I":12.83,"amp":24,"L":9,"dd":0.419,"d":1.781,"w":41.2,"usd":90.0},{"a":"N2","b":"N3","s":16,"I":60.94,"amp":76,"L":10,"dd":0.351,"d":1.46,"w":160.2,"usd":170.0},{"a":"N3","b":"N4","s":16,"I":60.94,"amp":76,"L":10,"dd":0.351,"d":1.81,"w":160.2,"usd":170.0},{"a":"N4","b":"RM4","s":2.5,"I":19.25,"amp":24,"L":9,"dd":0.628,"d":2.438,"w":92.6,"usd":90.0},{"a":"N4","b":"N5","s":10,"I":41.7,"amp":57,"L":10,"dd":0.378,"d":2.188,"w":119.3,"usd":140.0},{"a":"N5","b":"RM5","s":2.5,"I":12.83,"amp":24,"L":9,"dd":0.419,"d":2.607,"w":41.2,"usd":90.0},{"a":"N5","b":"N6","s":10,"I":28.87,"amp":57,"L":10,"dd":0.262,"d":2.45,"w":57.2,"usd":140.0},{"a":"N6","b":"RM6","s":2.5,"I":19.25,"amp":24,"L":9,"dd":0.628,"d":3.078,"w":92.6,"usd":90.0},{"a":"N6","b":"S6","s":6,"I":9.62,"amp":41,"L":18,"dd":0.262,"d":2.713,"w":19.2,"usd":214.2},{"a":"S6","b":"RS6","s":2.5,"I":2.41,"amp":24,"L":6,"dd":0.052,"d":2.765,"w":1.0,"usd":60.0},{"a":"S6","b":"S5","s":4,"I":7.22,"amp":32,"L":10,"dd":0.163,"d":2.876,"w":9.0,"usd":108.0},{"a":"S5","b":"RS5","s":2.5,"I":4.81,"amp":24,"L":6,"dd":0.105,"d":2.98,"w":3.9,"usd":60.0},{"a":"S5","b":"S4","s":2.5,"I":2.41,"amp":24,"L":10,"dd":0.087,"d":2.963,"w":1.6,"usd":100.0},{"a":"S4","b":"RS4","s":4,"I":2.41,"amp":32,"L":6,"dd":0.033,"d":2.996,"w":0.6,"usd":64.8}],"cost":2748.0,"loss":1764.7,"life":11701.53,"worst":3.078,"banned":[["S3","S4"]],"limits":{"lighting":3.0,"power":5.0},"min":0},"clash|lifetime":{"arcs":[{"a":"R","b":"S1","s":70,"I":117.88,"amp":192,"L":4,"dd":0.069,"d":0.069,"w":55.9,"usd":176.0},{"a":"S1","b":"RS1","s":4,"I":4.81,"amp":32,"L":6,"dd":0.065,"d":0.134,"w":2.4,"usd":64.8},{"a":"S1","b":"RM1","s":10,"I":12.83,"amp":57,"L":9,"dd":0.105,"d":0.173,"w":10.2,"usd":126.0},{"a":"S1","b":"S2","s":35,"I":39.29,"amp":125,"L":10,"dd":0.106,"d":0.175,"w":30.3,"usd":265.0},{"a":"S1","b":"N1","s":50,"I":60.94,"amp":151,"L":18,"dd":0.223,"d":0.292,"w":97.0,"usd":612.0},{"a":"S2","b":"RS2","s":2.5,"I":2.41,"amp":24,"L":6,"dd":0.052,"d":0.227,"w":1.0,"usd":60.0},{"a":"S2","b":"RM2","s":16,"I":19.25,"amp":76,"L":9,"dd":0.1,"d":0.275,"w":14.4,"usd":153.0},{"a":"S2","b":"S3","s":16,"I":17.64,"amp":76,"L":10,"dd":0.101,"d":0.276,"w":13.4,"usd":170.0},{"a":"N1","b":"N2","s":50,"I":60.94,"amp":151,"L":10,"dd":0.124,"d":0.416,"w":53.9,"usd":340.0},{"a":"S3","b":"RS3","s":4,"I":4.81,"amp":32,"L":6,"dd":0.065,"d":0.342,"w":2.4,"usd":64.8},{"a":"S3","b":"RM3","s":10,"I":12.83,"amp":57,"L":9,"dd":0.105,"d":0.381,"w":10.2,"usd":126.0},{"a":"N2","b":"N3","s":50,"I":60.94,"amp":151,"L":10,"dd":0.124,"d":0.54,"w":53.9,"usd":340.0},{"a":"N3","b":"N4","s":50,"I":60.94,"amp":151,"L":10,"dd":0.124,"d":0.664,"w":53.9,"usd":340.0},{"a":"N4","b":"RM4","s":16,"I":19.25,"amp":76,"L":9,"dd":0.1,"d":0.764,"w":14.4,"usd":153.0},{"a":"N4","b":"N5","s":35,"I":41.7,"amp":125,"L":10,"dd":0.113,"d":0.777,"w":34.2,"usd":265.0},{"a":"N5","b":"RM5","s":10,"I":12.83,"amp":57,"L":9,"dd":0.105,"d":0.882,"w":10.2,"usd":126.0},{"a":"N5","b":"N6","s":25,"I":28.87,"amp":101,"L":10,"dd":0.107,"d":0.884,"w":22.7,"usd":215.0},{"a":"N6","b":"RM6","s":16,"I":19.25,"amp":76,"L":9,"dd":0.1,"d":0.983,"w":14.4,"usd":153.0},{"a":"N6","b":"S6","s":10,"I":9.62,"amp":57,"L":18,"dd":0.157,"d":1.041,"w":11.4,"usd":252.0},{"a":"S6","b":"RS6","s":2.5,"I":2.41,"amp":24,"L":6,"dd":0.052,"d":1.093,"w":1.0,"usd":60.0},{"a":"S6","b":"S5","s":6,"I":7.22,"amp":41,"L":10,"dd":0.109,"d":1.15,"w":6.0,"usd":119.0},{"a":"S5","b":"RS5","s":4,"I":4.81,"amp":32,"L":6,"dd":0.065,"d":1.215,"w":2.4,"usd":64.8},{"a":"S5","b":"S4","s":2.5,"I":2.41,"amp":24,"L":10,"dd":0.087,"d":1.237,"w":1.6,"usd":100.0},{"a":"S4","b":"RS4","s":2.5,"I":2.41,"amp":24,"L":6,"dd":0.052,"d":1.29,"w":1.0,"usd":60.0}],"cost":4405.4,"loss":518.0,"life":7033.63,"worst":1.29,"banned":[["S3","S4"]],"limits":{"lighting":3.0,"power":5.0},"min":0},"strict|build":{"arcs":[{"a":"R","b":"S1","s":35,"I":117.88,"amp":125,"L":4,"dd":0.127,"d":0.127,"w":109.2,"usd":106.0},{"a":"S1","b":"RS1","s":6,"I":4.81,"amp":41,"L":6,"dd":0.044,"d":0.171,"w":1.6,"usd":71.4},{"a":"S1","b":"RM1","s":6,"I":12.83,"amp":41,"L":9,"dd":0.175,"d":0.302,"w":17.1,"usd":107.1},{"a":"S1","b":"S2","s":25,"I":100.23,"amp":101,"L":10,"dd":0.37,"d":0.498,"w":273.9,"usd":215.0},{"a":"S2","b":"RS2","s":6,"I":2.41,"amp":41,"L":6,"dd":0.022,"d":0.519,"w":0.4,"usd":71.4},{"a":"S2","b":"RM2","s":6,"I":19.25,"amp":41,"L":9,"dd":0.262,"d":0.76,"w":38.5,"usd":107.1},{"a":"S2","b":"S3","s":25,"I":78.58,"amp":101,"L":10,"dd":0.29,"d":0.788,"w":168.4,"usd":215.0},{"a":"S3","b":"RS3","s":6,"I":4.81,"amp":41,"L":6,"dd":0.044,"d":0.832,"w":1.6,"usd":71.4},{"a":"S3","b":"RM3","s":6,"I":12.83,"amp":41,"L":9,"dd":0.175,"d":0.963,"w":17.1,"usd":107.1},{"a":"S3","b":"S4","s":16,"I":60.94,"amp":76,"L":10,"dd":0.351,"d":1.138,"w":160.2,"usd":170.0},{"a":"S4","b":"RS4","s":6,"I":2.41,"amp":41,"L":6,"dd":0.022,"d":1.16,"w":0.4,"usd":71.4},{"a":"S4","b":"RM4","s":6,"I":19.25,"amp":41,"L":9,"dd":0.262,"d":1.401,"w":38.5,"usd":107.1},{"a":"S4","b":"S5","s":10,"I":39.29,"amp":57,"L":10,"dd":0.356,"d":1.495,"w":105.9,"usd":140.0},{"a":"S5","b":"RS5","s":6,"I":4.81,"amp":41,"L":6,"dd":0.044,"d":1.538,"w":1.6,"usd":71.4},{"a":"S5","b":"RM5","s":6,"I":12.83,"amp":41,"L":9,"dd":0.175,"d":1.67,"w":17.1,"usd":107.1},{"a":"S5","b":"S6","s":6,"I":21.65,"amp":41,"L":10,"dd":0.328,"d":1.823,"w":54.1,"usd":119.0},{"a":"S6","b":"RS6","s":6,"I":2.41,"amp":41,"L":6,"dd":0.022,"d":1.845,"w":0.4,"usd":71.4},{"a":"S6","b":"RM6","s":10,"I":19.25,"amp":57,"L":9,"dd":0.157,"d":1.98,"w":22.9,"usd":126.0}],"cost":2054.9,"loss":1029.0,"life":7275.61,"worst":1.98,"banned":[],"limits":{"lighting":2.0,"power":2.0},"min":6},"strict|lifetime":{"arcs":[{"a":"R","b":"S1","s":70,"I":117.88,"amp":192,"L":4,"dd":0.069,"d":0.069,"w":55.9,"usd":176.0},{"a":"S1","b":"RS1","s":6,"I":4.81,"amp":41,"L":6,"dd":0.044,"d":0.112,"w":1.6,"usd":71.4},{"a":"S1","b":"RM1","s":10,"I":12.83,"amp":57,"L":9,"dd":0.105,"d":0.173,"w":10.2,"usd":126.0},{"a":"S1","b":"S2","s":70,"I":100.23,"amp":192,"L":10,"dd":0.146,"d":0.215,"w":101.0,"usd":440.0},{"a":"S2","b":"RS2","s":6,"I":2.41,"amp":41,"L":6,"dd":0.022,"d":0.237,"w":0.4,"usd":71.4},{"a":"S2","b":"RM2","s":16,"I":19.25,"amp":76,"L":9,"dd":0.1,"d":0.314,"w":14.4,"usd":153.0},{"a":"S2","b":"S3","s":70,"I":78.58,"amp":192,"L":10,"dd":0.114,"d":0.329,"w":62.1,"usd":440.0},{"a":"S3","b":"RS3","s":6,"I":4.81,"amp":41,"L":6,"dd":0.044,"d":0.373,"w":1.6,"usd":71.4},{"a":"S3","b":"RM3","s":10,"I":12.83,"amp":57,"L":9,"dd":0.105,"d":0.434,"w":10.2,"usd":126.0},{"a":"S3","b":"S4","s":50,"I":60.94,"amp":151,"L":10,"dd":0.124,"d":0.453,"w":53.9,"usd":340.0},{"a":"S4","b":"RS4","s":6,"I":2.41,"amp":41,"L":6,"dd":0.022,"d":0.475,"w":0.4,"usd":71.4},{"a":"S4","b":"RM4","s":16,"I":19.25,"amp":76,"L":9,"dd":0.1,"d":0.553,"w":14.4,"usd":153.0},{"a":"S4","b":"S5","s":35,"I":39.29,"amp":125,"L":10,"dd":0.106,"d":0.559,"w":30.3,"usd":265.0},{"a":"S5","b":"RS5","s":6,"I":4.81,"amp":41,"L":6,"dd":0.044,"d":0.603,"w":1.6,"usd":71.4},{"a":"S5","b":"RM5","s":10,"I":12.83,"amp":57,"L":9,"dd":0.105,"d":0.664,"w":10.2,"usd":126.0},{"a":"S5","b":"S6","s":16,"I":21.65,"amp":76,"L":10,"dd":0.125,"d":0.684,"w":20.2,"usd":170.0},{"a":"S6","b":"RS6","s":6,"I":2.41,"amp":41,"L":6,"dd":0.022,"d":0.706,"w":0.4,"usd":71.4},{"a":"S6","b":"RM6","s":16,"I":19.25,"amp":76,"L":9,"dd":0.1,"d":0.784,"w":14.4,"usd":153.0}],"cost":3096.4,"loss":403.0,"life":5141.06,"worst":0.784,"banned":[],"limits":{"lighting":2.0,"power":2.0},"min":6}}};
+const st = {c: "base", o: "build", room: null, arc: null};
+const fig = document.getElementById("fig"), insp = document.getElementById("insp");
+const pos = n => n === "R" ? {x: -6, y: 0} : D.nodes[n];
+const usd = v => "$" + Math.round(v).toLocaleString("en-US");
+const esc = s => String(s).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+const des = () => D.designs[st.c + "|" + st.o];
+const width = s => 1.6 + 0.95 * Math.sqrt(s);
+const pathTo = room => { const by = {}; des().arcs.forEach(a => by[a.b] = a); const out = []; let n = room; while (by[n]) { out.unshift(by[n]); n = by[n].a; } return out; };
+const worstRoom = () => { let best = null; des().arcs.forEach(a => { if (D.rooms[a.b] && (!best || a.d / lim(a.b) > best.d / lim(best.b))) best = a; }); return best.b; };
+const lim = r => des().limits[D.rooms[r].category];
+
+function draw() {
+  const W = fig.clientWidth, H = fig.clientHeight, m = 26;
+  const x0 = -10, x1 = 56, y0 = -10, y1 = 21;
+  const k = Math.min((W - 2 * m) / (x1 - x0), (H - 2 * m) / (y1 - y0));
+  const ox = (W - k * (x1 - x0)) / 2, oy = (H - k * (y1 - y0)) / 2;
+  const X = x => ox + (x - x0) * k, Y = y => oy + (y1 - y) * k;
+  const d = des(), lit = new Set(st.room ? pathTo(st.room).map(a => a.a + ">" + a.b) : []);
+  const ban = new Set(d.banned.map(e => e.slice().sort().join("|")));
+  let s = "";
+  const end = (n, o) => { const p = pos(n); if (!D.rooms[n]) return p; return {x: p.x, y: p.y + Math.sign(pos(o).y - p.y) * 2.3}; };
+  for (const [a, b] of D.edges) {
+    const p = end(a, b), q = end(b, a), banned = ban.has([a, b].sort().join("|"));
+    s += `<line x1="${X(p.x)}" y1="${Y(p.y)}" x2="${X(q.x)}" y2="${Y(q.y)}" stroke="${banned ? "var(--bad)" : "var(--line)"}" stroke-width="${banned ? 3 : 7}" stroke-linecap="round" ${banned ? 'stroke-dasharray="6 5"' : ""}/>`;
+  }
+  for (const [r, v] of Object.entries(D.rooms)) {
+    const p = pos(r), w = 7 * k, h = 4.6 * k, on = r === st.room;
+    s += `<g data-room="${r}" style="cursor:pointer"><rect x="${X(p.x) - w / 2}" y="${Y(p.y) - h / 2}" width="${w}" height="${h}" rx="4" fill="${on ? "var(--lit)" : "var(--room)"}" stroke="${on ? "var(--hot)" : "var(--line)"}" stroke-width="${on ? 2 : 1}"/>`;
+    if (w > 46) s += `<text x="${X(p.x)}" y="${Y(p.y) + 4}" text-anchor="middle" style="stroke:none">${esc(v.name.replace(" zone", "").replace(" room", ""))}</text>`;
+    s += `</g>`;
+  }
+  for (const a of d.arcs) {
+    const p = end(a.a, a.b), q = end(a.b, a.a), on = lit.has(a.a + ">" + a.b) || st.arc === a;
+    const u = Math.min(1, a.I / a.amp);
+    s += `<line x1="${X(p.x)}" y1="${Y(p.y)}" x2="${X(q.x)}" y2="${Y(q.y)}" stroke="${on ? "var(--hot)" : "var(--cab)"}" stroke-opacity="${on ? 1 : 0.35 + 0.65 * u}" stroke-width="${width(a.s)}" stroke-linecap="round"/>`;
+    s += `<line data-arc="${d.arcs.indexOf(a)}" x1="${X(p.x)}" y1="${Y(p.y)}" x2="${X(q.x)}" y2="${Y(q.y)}" stroke="transparent" stroke-width="18" style="cursor:pointer"/>`;
+  }
+  const r = pos("R");
+  s += `<rect x="${X(r.x) - 9}" y="${Y(r.y) - 9}" width="18" height="18" fill="var(--ink)"/><text x="${X(r.x)}" y="${Y(r.y) + 24}" text-anchor="middle">Riser</text>`;
+  s += `<text x="${X(25)}" y="${Y(0) - 8}" text-anchor="middle">South corridor</text><text x="${X(25)}" y="${Y(18) - 8}" text-anchor="middle">North corridor</text>`;
+  fig.innerHTML = `<svg role="img" aria-label="Floor plan with cable routes">${s}</svg>`;
+}
+
+function stats() {
+  const d = des();
+  const cells = [[usd(d.cost), "build cost"], [(d.loss / 1000).toFixed(2) + " kW", "peak loss in cables"], [usd(d.life), "25-year cost"], [d.worst.toFixed(2) + " %", "worst voltage drop"]];
+  document.getElementById("stats").innerHTML = cells.map(([v, l]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join("");
+  const sizes = [...new Set(d.arcs.map(a => a.s))].sort((a, b) => a - b);
+  document.getElementById("key").innerHTML = sizes.map(s => `<span><i style="width:22px;height:${width(s)}px"></i>${s} mm²</span>`).join("") + (d.banned.length ? `<span><i style="width:22px;height:3px;background:var(--bad)"></i>banned segment</span>` : "");
+}
+
+function inspector() {
+  const d = des();
+  if (st.arc) {
+    const a = st.arc;
+    insp.innerHTML = `<h2>Cable ${esc(a.a)} → ${esc(a.b)}</h2><p>One cable feeds everything beyond ${esc(a.b)}, so it carries the sum of their currents.</p>
+      <table><tbody>
+      <tr><td>Size</td><td class="n">${a.s} mm² copper</td></tr><tr><td>Length</td><td class="n">${a.L} m</td></tr>
+      <tr><td>Current</td><td class="n">${a.I.toFixed(1)} A of ${a.amp} A rating</td></tr>
+      <tr><td>Drop on this cable</td><td class="n">${a.dd.toFixed(2)} %</td></tr><tr><td>Drop from riser to ${esc(a.b)}</td><td class="n">${a.d.toFixed(2)} %</td></tr>
+      <tr><td>Heat loss</td><td class="n">${a.w.toFixed(0)} W</td></tr><tr><td>Build cost</td><td class="n">${usd(a.usd)}</td></tr></tbody></table>`;
+    return;
+  }
+  const r = st.room, room = D.rooms[r], path = pathTo(r), L = lim(r), tot = path.length ? path[path.length - 1].d : 0;
+  insp.innerHTML = `<h2>${esc(room.name)} ${esc(r)}</h2><p>${room.kw} kW ${esc(room.category)} load. Its current flows through ${path.length} cables from the riser, and each one adds to the voltage drop.</p>
+    <div class="scroll"><table><thead><tr><th>Cable</th><th class="n">mm²</th><th class="n">A</th><th class="n">+ drop</th><th class="n">total</th></tr></thead><tbody>
+    ${path.map(a => `<tr><td>${esc(a.a)} → ${esc(a.b)}</td><td class="n">${a.s}</td><td class="n">${a.I.toFixed(1)}</td><td class="n">${a.dd.toFixed(2)} %</td><td class="n">${a.d.toFixed(2)} %</td></tr>`).join("")}
+    </tbody></table></div>
+    <div class="meter" aria-hidden="true"><div style="width:${Math.min(100, 100 * tot / L)}%"></div></div>
+    <p><b class="${tot <= L + 1e-9 ? "ok" : "over"}">${tot.toFixed(2)} % of ${L} % allowed</b>. The current gets smaller the closer the cable is to the room, because fewer rooms lie beyond it.</p>`;
+}
+
+function render() { stats(); draw(); inspector(); }
+for (const id of ["case", "obj"]) document.getElementById(id).addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  st[id === "case" ? "c" : "o"] = b.dataset.v;
+  for (const x of b.parentNode.children) x.setAttribute("aria-pressed", x === b);
+  st.arc = null; if (!st.room || !pathTo(st.room).length) st.room = worstRoom(); render();
+});
+fig.addEventListener("click", e => {
+  const g = e.target.closest("[data-room]"), l = e.target.closest("[data-arc]");
+  if (g) { st.room = g.dataset.room; st.arc = null; }
+  else if (l) { st.arc = des().arcs[+l.dataset.arc]; }
+  else return;
+  draw(); inspector();
+});
+st.room = worstRoom();
+const ro = new ResizeObserver(draw); ro.observe(fig);
+render();
+}
+</script>

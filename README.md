@@ -47,3 +47,22 @@ With `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_HOST` set, the r
 | `effective_cost_per_pass` | run | (AI $ + solver seconds × `COMPUTE_USD_PER_HOUR`) ÷ valid designs |
 
 Langfuse also prices each LLM generation itself from the model and token usage.
+
+## Results
+
+First LLM run on the test floor, one run per case, scored by the verifier against the proven optimum Z* (`experiments/llm_baselines.json`):
+
+| Case | Pure LLM | Agent + solver |
+|---|---|---|
+| base | valid, at Z* ($1,825) | valid, at Z* ($1,825) |
+| clash | invalid: 2 rooms over the 3 % drop limit, $54 below Z* | valid, at Z* ($2,748) |
+| strict | invalid: 2 rooms over the 2 % drop limit, $21 below Z* | valid, at Z* ($2,055) |
+| AI cost, all three | $0.168 | $0.035 |
+
+The pure LLM's two "cheaper" designs are cheaper only because they break the voltage-drop rule. Scaling, the heuristic with a proven bound, and the full write-up are in the [report](report/report.pdf).
+
+## IFC export and 3D viewer
+
+`benchmark_data/to_ifc.py` writes the test floor and a solved design to IFC4: rooms as `IfcSpace`, the panel as `IfcElectricDistributionBoard`, and each cable run as `IfcCableSegment` with its size, current and voltage drop as properties. Two exports of the base case are in `benchmark_data/ifc/`: the design that is cheapest to build and the one that is cheapest to own. They open in FreeCAD or any IFC viewer.
+
+`viewer/ifc-3d.html` shows the same model in 3D in the browser, and `viewer/floor-viewer.html` shows the wiring on the floor plan. Both are single files: download one and open it, or view it through [htmlpreview](https://htmlpreview.github.io/?https://github.com/MelkerHed/mep-routing-bench/blob/main/viewer/ifc-3d.html).
