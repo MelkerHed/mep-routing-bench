@@ -37,6 +37,24 @@ function Roll({ value }: { value: number }) {
   return <>{usd(shown)}</>
 }
 
+/** Where the lifetime money goes. The segments slide to their new shares when a design changes. */
+function CostBar({ parts }: { parts: { label: string; value: number; tone: string }[] }) {
+  return (
+    <div className="mt-2 flex flex-col gap-1.5" data-testid="cost-split">
+      <div className="flex h-1.5 gap-0.5" aria-hidden>
+        {parts.map(p => <span key={p.label} className={cn('rounded-full transition-[flex-grow] duration-500 ease-out', p.tone)} style={{ flexGrow: Math.max(p.value, 0), flexBasis: 0 }} />)}
+      </div>
+      <dl className="num flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+        {parts.map(p => (
+          <div key={p.label} className="flex items-center gap-1.5">
+            <dt className="flex items-center gap-1.5"><span className={cn('size-1.5 rounded-full', p.tone)} />{p.label}</dt><dd className="text-foreground">{usd(p.value)}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  )
+}
+
 type ResultProps = { solution: Solved | null; stale: boolean; proving: boolean; baseline?: { name: string; build: number; life: number } }
 
 export function ResultPanel({ solution, stale, proving, baseline }: ResultProps) {
@@ -53,6 +71,7 @@ export function ResultPanel({ solution, stale, proving, baseline }: ResultProps)
   const v = solution.verify, life = solution.objective === 'lifetime'
   const worst = solution.loads.reduce((a, b) => (headroom(b.drop_pct, b.limit_pct) > headroom(a.drop_pct, a.limit_pct) ? b : a))
   const proven = !proving && solution.gap_pct === 0
+  const sum = (f: (b: Solved['bom'][number]) => number) => solution.bom.reduce((t, b) => t + f(b), 0)
   const headline = life ? v.lifetime_usd : v.cost_usd, delta = baseline && Math.round(headline - (life ? baseline.life : baseline.build))
   return (
     <div className={cn('flex flex-col gap-5 transition-opacity duration-200', stale && 'opacity-50')} aria-busy={stale}>
@@ -65,6 +84,11 @@ export function ResultPanel({ solution, stale, proving, baseline }: ResultProps)
             {delta === 0 ? 'Same as' : <span className="font-medium">{delta > 0 ? '+' : '−'}{usd(Math.abs(delta))}</span>} <span className="text-muted-foreground">{delta === 0 ? '' : 'vs '}{baseline.name}</span>
           </div>
         )}
+        <CostBar parts={[
+          { label: 'Cable', value: sum(b => b.cable_usd), tone: 'bg-foreground' },
+          { label: 'Installation', value: sum(b => b.install_usd), tone: 'bg-brand' },
+          { label: 'Losses, 25 yr', value: v.lifetime_usd - v.cost_usd, tone: 'bg-warn' },
+        ]} />
       </section>
 
       <section className="grid grid-cols-2 gap-x-4 divide-y border-y *:nth-[-n+2]:border-t-0 [&>*:nth-child(odd)]:border-r [&>*:nth-child(even)]:pl-4">

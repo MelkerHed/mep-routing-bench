@@ -1,7 +1,7 @@
-import { Grid3x3Icon, MaximizeIcon, MinusIcon, PlusIcon, TagIcon } from 'lucide-react'
+import { ActivityIcon, Grid3x3Icon, MaximizeIcon, MinusIcon, PlusIcon, TagIcon } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Door, Floor, Pt, Solved, Space } from './api'
-import { edgeKey, feedPath, headroom, sizeColor, strokeFor } from './cables'
+import type { Door, Floor, Pt, Row, Solved, Space } from './api'
+import { cableColor, edgeKey, feedPath, headroom, nearRating, scaleOf, strokeFor, type ColorBy } from './cables'
 import { Button } from '@/components/ui/button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -11,6 +11,7 @@ export type Selection = { kind: 'load' | 'arc' | 'edge'; id: string } | null
 type Props = {
   floor: Floor
   solution: Solved | null
+  colorBy: ColorBy
   banned: Set<string>
   selected: Selection
   onSelect: (s: Selection) => void
@@ -65,12 +66,12 @@ export function roomTags(floor: Floor) {
   })
 }
 
-export function Plan({ floor, solution, banned, selected, onSelect, onToggleBan }: Props) {
+export function Plan({ floor, solution, colorBy, banned, selected, onSelect, onToggleBan }: Props) {
   const { w, d } = floor.plate
   const host = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 0, h: 0 })
   const [view, setView] = useState({ cx: w / 2, cy: d / 2, k: 0 }) // centre in sheet metres, k = pixels per metre
-  const [layers, setLayers] = useState(['grid', 'tags'])
+  const [layers, setLayers] = useState(['grid', 'tags', 'flow'])
   const [hover, setHover] = useState<string | null>(null)
   const drag = useRef<{ x: number; y: number; cx: number; cy: number } | null>(null)
   const moved = useRef(false) // a pan that ends over a cable must not select it
@@ -137,6 +138,9 @@ export function Plan({ floor, solution, banned, selected, onSelect, onToggleBan 
   const tags = useMemo(() => roomTags(floor), [floor])
   const depth = useMemo(() => new Map((rows ?? []).map(r => [edgeKey(r.from, r.to), feedPath(rows ?? [], r.to).size - 1])), [rows]) // runs between it and the riser
   const loadRes = useMemo(() => new Map((solution?.loads ?? []).map(l => [l.id, l])), [solution])
+  const scale = useMemo(() => scaleOf(rows ?? [], (solution?.loads ?? []).map(l => l.limit_pct)), [rows, solution])
+  const peak = useMemo(() => Math.max(1, ...(rows ?? []).map(r => r.current_a)), [rows])
+  const tint = (r: Row) => cableColor(colorBy, r, floor.cables, scale)
   const focus = useMemo(() => {
     if (!rows || !selected) return null
     if (selected.kind === 'load') return feedPath(rows, selected.id)
@@ -293,7 +297,11 @@ export function Plan({ floor, solution, banned, selected, onSelect, onToggleBan 
               <g key={`${k}:${row.from}:${row.size_mm2}`} opacity={on ? 1 : 0.18} style={{ transition: 'opacity 160ms ease' }}>
                 {sel && <polyline points={run} fill="none" stroke={BLUE} strokeOpacity={0.22} strokeWidth={sw + 0.34} strokeLinejoin="round" strokeLinecap="round" />}
                 <polyline points={run} fill="none" stroke="#fff" strokeWidth={sw + 0.1} strokeLinejoin="round" strokeLinecap="round" {...draw} />
-                <polyline points={run} fill="none" stroke={sizeColor(row.size_mm2, floor.cables)} strokeWidth={sw} strokeLinejoin="round" strokeLinecap="round" {...draw} />
+                <polyline points={run} fill="none" stroke={tint(row)} strokeWidth={sw} strokeLinejoin="round" strokeLinecap="round" {...draw} style={{ ...draw.style, transition: 'stroke 300ms ease' }} />
+                {layers.includes('flow') && (
+                  <polyline points={run} className="cable-flow" fill="none" stroke="#fff" strokeOpacity={0.85} strokeWidth={sw * 0.42} strokeLinecap="round" strokeLinejoin="round"
+                    style={{ animationDuration: `${(2.6 - 1.9 * (row.current_a / peak)).toFixed(2)}s, 300ms`, animationDelay: `0s, ${(depth.get(k) ?? 0) * 70 + 350}ms` }} />
+                )}
               </g>
             )
           })}
@@ -306,10 +314,16 @@ export function Plan({ floor, solution, banned, selected, onSelect, onToggleBan 
             const k = edgeKey(r.from, r.to), [mx, my] = mid(floor.routes[k]), label = String(r.size_mm2), tw = 0.5 + label.length * 0.3
             return (
               <g key={`${k}:${r.size_mm2}`} className="tag-in" opacity={!focus || focus.has(k) ? 1 : 0.18} style={{ pointerEvents: 'none', transition: 'opacity 160ms ease', animationDelay: `${(depth.get(k) ?? 0) * 70 + 250}ms` }}>
-                <rect x={mx - tw / 2} y={Y(my) - 0.36} width={tw} height={0.72} rx={0.18} fill="#fff" stroke={sizeColor(r.size_mm2, floor.cables)} strokeWidth={0.05} />
+                <rect x={mx - tw / 2} y={Y(my) - 0.36} width={tw} height={0.72} rx={0.18} fill="#fff" stroke={tint(r)} strokeWidth={0.05} />
                 <text x={mx} y={Y(my)} fontSize={0.44} textAnchor="middle" dominantBaseline="central" fill={INK} style={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{label}</text>
               </g>
             )
+          })}
+
+          {/* anything within 10 % of a limit keeps a ring going, whatever the colours show */}
+          {[...used.values()].filter(nearRating).map(r => {
+            const k = edgeKey(r.from, r.to), [mx, my] = mid(floor.routes[k])
+            return <circle key={k} data-near={k} className="pulse" cx={mx} cy={Y(my)} r={0.75} fill="none" stroke={AMBER} strokeWidth={0.09} opacity={!focus || focus.has(k) ? 1 : 0.18} style={{ pointerEvents: 'none' }} />
           })}
 
           {/* terminals: a board for power, a luminaire circuit for lighting */}
@@ -323,6 +337,7 @@ export function Plan({ floor, solution, banned, selected, onSelect, onToggleBan 
                 onClick={e => { e.stopPropagation(); if (!moved.current) onSelect({ kind: 'load', id }) }}>
                 <circle cx={x} cy={y} r={0.9} fill="transparent" />
                 {sel && <circle cx={x} cy={y} r={0.72} fill={BLUE} fillOpacity={0.14} stroke={BLUE} strokeWidth={0.06} />}
+                {h >= 0.9 && <circle className="pulse" cx={x} cy={y} r={0.75} fill="none" stroke={h > 1 ? RED : AMBER} strokeWidth={0.09} />}
                 {l.category === 'power' ? (
                   <g>
                     <rect x={x - 0.4} y={y - 0.26} width={0.8} height={0.52} fill="#fff" stroke={tone} strokeWidth={0.08} />
@@ -396,6 +411,7 @@ export function Plan({ floor, solution, banned, selected, onSelect, onToggleBan 
         <ToggleGroup type="multiple" variant="outline" size="sm" spacing={0} value={layers} onValueChange={setLayers} className="bg-background shadow-xs" aria-label="Drawing layers">
           <Tip label="Grid and dimensions"><ToggleGroupItem value="grid" aria-label="Grid and dimensions"><Grid3x3Icon /></ToggleGroupItem></Tip>
           <Tip label="Cable size tags"><ToggleGroupItem value="tags" aria-label="Cable size tags"><TagIcon /></ToggleGroupItem></Tip>
+          <Tip label="Power flow"><ToggleGroupItem value="flow" aria-label="Power flow"><ActivityIcon /></ToggleGroupItem></Tip>
         </ToggleGroup>
         <div className="flex items-center rounded-lg border bg-background shadow-xs">
           <Tip label="Zoom out" keys="−"><Button variant="ghost" size="icon-sm" aria-label="Zoom out" onClick={() => zoom(0.8)}><MinusIcon /></Button></Tip>

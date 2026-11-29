@@ -6,8 +6,8 @@ import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRe
 import {
   IfcAPI, IFCCABLECARRIERSEGMENT, IFCCABLESEGMENT, IFCCOLUMN, IFCELECTRICDISTRIBUTIONBOARD, IFCJUNCTIONBOX, IFCSLAB, IFCWALL,
 } from 'web-ifc'
-import { ifcBytes, type Floor, type SolveRequest } from './api'
-import { edgeKey } from './cables'
+import { ifcBytes, type Floor, type Solved, type SolveRequest } from './api'
+import { cableColor, edgeKey, scaleOf, type ColorBy } from './cables'
 import type { Selection } from './Plan'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
@@ -18,6 +18,8 @@ type Props = {
   floor: Floor
   request: SolveRequest
   solvedKey: string
+  solution: Solved | null
+  colorBy: ColorBy
   selected: Selection
   focus: Set<string> | null
   onSelect: (s: Selection) => void
@@ -28,11 +30,11 @@ const BRAND = '#2158d6'
 const CLASSES = [IFCSLAB, IFCWALL, IFCCOLUMN, IFCCABLECARRIERSEGMENT, IFCCABLESEGMENT, IFCELECTRICDISTRIBUTIONBOARD, IFCJUNCTIONBOX]
 
 type View = 'iso' | 'top'
-type Pick = { sel: NonNullable<Selection>; mat: THREE.MeshStandardMaterial }
+type Pick = { sel: NonNullable<Selection>; mat: THREE.MeshStandardMaterial; base: THREE.Color }
 type Scene = { picks: Pick[]; cut: THREE.Plane; view: (v: View) => void; invalidate: () => void }
 
 /** Renders the IFC file the API exports (not a re-drawing of the plan), so this is what Revit or Bonsai opens. */
-export function Model3D({ floor, request, solvedKey, selected, focus, onSelect }: Props) {
+export function Model3D({ floor, request, solvedKey, solution, colorBy, selected, focus, onSelect }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const scene3 = useRef<Scene | null>(null)
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
@@ -213,7 +215,7 @@ export function Model3D({ floor, request, solvedKey, selected, focus, onSelect }
               sel = { kind: 'load', id: name }
             }
             if (sel) {
-              const pick = { sel, mat }
+              const pick = { sel, mat, base: color.clone() }
               m.userData.pick = pick
               picks.push(pick)
               pickMeshes.push(m)
@@ -265,6 +267,19 @@ export function Model3D({ floor, request, solvedKey, selected, focus, onSelect }
     }
     s.invalidate()
   }, [selected, focus, state])
+
+  // Colour by: the file's own size colours, or a ramp of loading, voltage drop or losses, as on the plan.
+  useEffect(() => {
+    const s = scene3.current
+    if (!s) return
+    const rows = new Map((solution?.rows ?? []).map(r => [edgeKey(r.from, r.to), r]))
+    const scale = scaleOf(solution?.rows ?? [], (solution?.loads ?? []).map(l => l.limit_pct))
+    for (const { sel, mat, base } of s.picks) {
+      const row = sel?.kind === 'arc' ? rows.get(sel.id) : undefined
+      if (row) mat.color.set(colorBy === 'size' ? base : cableColor(colorBy, row, floor.cables, scale))
+    }
+    s.invalidate()
+  }, [colorBy, solution, floor, state])
 
   useEffect(() => {
     const s = scene3.current

@@ -89,7 +89,6 @@ test('an instruction in words becomes a new scenario with the rules the assistan
   const box = page.getByLabel('Describe a change')
   await box.fill('Feed the floor from the south feeder only, lighting drop under 2 %')
   await box.press('Enter')
-  await expect(page.getByText('New scenario: South feeder only')).toBeVisible()
   expect(asked).toContain('south feeder only')
   await expect(scenario(page, 'South feeder only')).toHaveAttribute('aria-current', 'true')
   await expect(rules(page)).toContainText('R – T1_3')
@@ -100,6 +99,36 @@ test('an instruction in words becomes a new scenario with the rules the assistan
   expect(await figure(page, 'Build cost')).toBeGreaterThan(base)
   await expect(page.getByTestId('delta')).toContainText('vs Base design')
   await expect(page.getByText('$0.020 this session')).toBeVisible()
+  // The instruction and what it made stay in the assistant's thread, and lead back to the scenario.
+  const thread = page.getByLabel('Instructions so far')
+  await expect(thread).toContainText('south feeder only, lighting drop under 2 %')
+  await scenario(page, 'Base design').click()
+  await thread.getByRole('button', { name: /South feeder only/ }).click()
+  await expect(scenario(page, 'South feeder only')).toHaveAttribute('aria-current', 'true')
+})
+
+test('the plan colours cables by loading, drop or losses, flags runs near their rating and shows power flowing', async ({ page }) => {
+  await solved(page)
+  const cable = page.locator('polyline[stroke-width]:not([stroke="#fff"]):not(.cable-flow).cable-draw').first()
+  const bySize = await cable.getAttribute('stroke')
+  await expect(page.locator('.cable-flow')).toHaveCount(52) // one moving trace per run
+  await expect(page.locator('[data-near]')).not.toHaveCount(0) // the base design has runs at 90 % or more of their rating
+  for (const mode of ['Loading', 'Drop', 'Losses']) {
+    await page.getByRole('radio', { name: mode }).click()
+    await expect(cable).not.toHaveAttribute('stroke', bySize!)
+  }
+  await expect(page.getByLabel('Cable colours')).toContainText('W/m lost')
+  await page.getByRole('radio', { name: 'Size' }).click()
+  await expect(cable).toHaveAttribute('stroke', bySize!)
+  await page.getByRole('button', { name: 'Power flow' }).click()
+  await expect(page.locator('.cable-flow')).toHaveCount(0)
+})
+
+test('the cost split adds up to the lifetime cost', async ({ page }) => {
+  await solved(page)
+  const parts = (await page.getByTestId('cost-split').locator('dd').allInnerTexts()).map(money)
+  expect(parts).toHaveLength(3)
+  expect(Math.abs(parts[0] + parts[1] + parts[2] - await figure(page, 'Lifetime cost'))).toBeLessThanOrEqual(2) // each part is rounded
 })
 
 test('an instruction the rules cannot express changes nothing and says why', async ({ page }) => {
@@ -191,6 +220,8 @@ test('fits a phone screen without sideways scrolling', async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   await page.getByRole('button', { name: 'Toggle Sidebar' }).click() // the sidebar is a drawer on a phone
   const drawer = page.getByRole('dialog')
-  await expect(drawer.getByLabel('Describe a change')).toBeVisible()
   await expect(drawer.getByRole('group', { name: 'Scenarios' })).toContainText('Base design')
+  await page.keyboard.press('Escape')
+  await page.getByLabel('Describe a change').scrollIntoViewIfNeeded() // the assistant closes the page
+  await expect(page.getByLabel('Describe a change')).toBeInViewport()
 })

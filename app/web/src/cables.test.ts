@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Cable, Row } from './api'
-import { edgeKey, feedPath, headroom, sizeColor, strokeFor, toCsv, usd } from './cables'
+import { cableColor, edgeKey, feedPath, headroom, measure, nearRating, ramp, scaleOf, sizeColor, strokeFor, toCsv, usd } from './cables'
 
 const row = (from: string, to: string): Row =>
   ({ ref: 'C01', from, to, size_mm2: 4, length_m: 1, current_a: 1, rating_a: 32, drop_pct: 0, drop_from_riser_pct: 0, loss_w: 0 })
@@ -50,5 +50,29 @@ describe('roomTags', () => {
   })
   it('wraps a name that is wider than its room', () => {
     expect(tags.find(t => t.id === 'MR1')!.lines).toEqual(['MEETING', 'ROOM 1'])
+  })
+})
+
+describe('colour by', () => {
+  const row = (o: Partial<Row>): Row => ({ ref: 'C1', from: 'A', to: 'B', size_mm2: 4, length_m: 10, current_a: 10, rating_a: 20, drop_pct: 0.1, drop_from_riser_pct: 1.5, loss_w: 50, ...o })
+  it('interpolates a ramp and clamps outside it', () => {
+    const stops: [number, string][] = [[0, '#000000'], [1, '#ff0000']]
+    expect(ramp(stops, 0.5)).toBe('#800000')
+    expect(ramp(stops, -1)).toBe('#000000')
+    expect(ramp(stops, 7)).toBe('#ff0000')
+  })
+  it('turns amber at 90 % of the rating, and only there', () => {
+    const scale = scaleOf([row({})], [3, 5])
+    expect(cableColor('load', row({ current_a: 17.7 }), [], scale)).not.toBe('#d97706')
+    expect(cableColor('load', row({ current_a: 18 }), [], scale)).toBe('#d97706')
+    expect(nearRating(row({ current_a: 18 }))).toBe(true)
+    expect(nearRating(row({ current_a: 17.9 }))).toBe(false)
+  })
+  it('scales drop to the tightest limit and loss to the lossiest run', () => {
+    const rows = [row({}), row({ loss_w: 200 })], scale = scaleOf(rows, [3, 5])
+    expect(scale).toEqual({ drop: 3, loss: 20 })
+    expect(measure('drop', rows[0], scale)).toBe(0.5)
+    expect(measure('loss', rows[0], scale)).toBe(0.25)
+    expect(measure('loss', rows[1], scale)).toBe(1)
   })
 })

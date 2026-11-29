@@ -14,6 +14,12 @@ body { font-feature-settings: "cv11", "ss01", "ss03"; -webkit-font-smoothing: an
 @keyframes cable-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 .tag-in { animation: tag-in 200ms ease-out backwards; }
 @keyframes tag-in { from { opacity: 0; } }
+/* Power flow: light dashes travel from the supply end; the busier the run, the faster (duration set per run). */
+.cable-flow { stroke-dasharray: 0.22 0.9; animation: cable-flow 1.2s linear infinite, tag-in 300ms ease-out backwards; }
+@keyframes cable-flow { from { stroke-dashoffset: 1.12; } to { stroke-dashoffset: 0; } }
+/* A ring that keeps widening from anything within 10 % of a limit. */
+.pulse { transform-box: fill-box; transform-origin: center; animation: pulse 1.8s ease-out infinite; }
+@keyframes pulse { from { transform: scale(0.45); opacity: 0.9; } to { transform: scale(1.7); opacity: 0; } }
 
 @theme inline {
   /* 13 px UI text, the density of a desktop tool; shadcn components size themselves from text-sm */

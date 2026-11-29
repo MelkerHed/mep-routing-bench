@@ -2,8 +2,10 @@ import { CircleAlertIcon, DownloadIcon } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { download, getFloor, ifcBytes, solve, type Assist, type Floor, type Objective, type Rules, type Solution, type Solved, type SolveRequest } from './api'
-import { edgeKey, feedPath, sizeColor } from './cables'
+import { edgeKey, feedPath, type ColorBy } from './cables'
 import { Plan, type Selection } from './Plan'
+import { Assistant } from './panels/Assistant'
+import { Legend } from './panels/Legend'
 import { Inspector, ResultPanel } from './panels/Results'
 import { DEFAULT_RULES } from './panels/Rules'
 import { Schedules } from './panels/Schedules'
@@ -57,6 +59,7 @@ export default function App() {
   const [selected, setSelected] = useState<Selection>(null)
   const [solvedKey, setSolvedKey] = useState('')
   const [exporting, setExporting] = useState(false)
+  const [colorBy, setColorBy] = useState<ColorBy>('size')
 
   const load = useCallback(() => {
     setLoadError(null)
@@ -123,7 +126,7 @@ export default function App() {
   }, [selected, solved])
 
   const add = (s: Omit<Scenario, 'id'>) => { const id = crypto.randomUUID(); setBook(b => ({ list: [...b.list, { ...s, id }], active: id })) }
-  const applyAssist = (a: Assist) => add({ name: a.name, rules: a.rules, objective: a.objective })
+  const applyAssist = (a: Assist, ask: string) => add({ name: a.name, rules: a.rules, objective: a.objective, ask, note: a.summary })
   const remove = (id: string) => {
     const at = book.list.findIndex(s => s.id === id), gone = book.list[at]
     if (!gone || book.list.length < 2) return
@@ -152,15 +155,15 @@ export default function App() {
   }
 
   const busy = phase === 'solving'
-  const sizes = solved ? solved.bom.map(b => b.size_mm2) : []
+  const pick = (id: string) => { setBook(b => ({ ...b, active: id })); setSelected(null) }
   // The first scenario is the yardstick: every other one reads as a difference from it.
   const first = book.list[0], base = first.id === current.id ? undefined : summaries[JSON.stringify(requestOf(first))]
   return (
     <TooltipProvider delayDuration={300}>
     <SidebarProvider style={{ '--sidebar-width': '17.5rem' } as React.CSSProperties} className="text-sm">
       <AppSidebar floor={floor} scenarios={book.list} active={current} summaryOf={s => summaries[JSON.stringify(requestOf(s))]}
-        onSelect={id => { setBook(b => ({ ...b, active: id })); setSelected(null) }}
-        onAdd={() => add({ name: `Copy of ${current.name}`.slice(0, 40), rules, objective })} onDelete={remove} onAssist={applyAssist}
+        onSelect={pick}
+        onAdd={() => add({ name: `Copy of ${current.name}`.slice(0, 40), rules, objective })} onDelete={remove}
         setRules={setRules} setObjective={setObjective} onAllow={toggleBan} onPick={id => setSelected({ kind: 'edge', id })} />
       <SidebarInset className="min-w-0 lg:h-svh">
         <header className="flex h-12 shrink-0 items-center gap-2 border-b pr-4 pl-2">
@@ -187,31 +190,22 @@ export default function App() {
 
         <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_288px] xl:grid-cols-[minmax(0,1fr)_320px]">
           <div className="flex min-h-0 min-w-0 flex-col bg-canvas">
-            <Tabs defaultValue="plan" className="relative h-80 min-h-0 gap-0 sm:h-[60vh] lg:h-auto lg:flex-1">
+            <Tabs defaultValue="plan" className="relative h-[26rem] min-h-0 gap-0 sm:h-[60vh] lg:h-auto lg:flex-1">
               <TabsList className="absolute top-3 left-3 z-10 border bg-background shadow-xs">
                 <TabsTrigger value="plan" className="px-2.5 data-active:bg-muted data-active:shadow-none!">Plan</TabsTrigger>
                 <TabsTrigger value="3d" className="px-2.5 data-active:bg-muted data-active:shadow-none!">3D model</TabsTrigger>
               </TabsList>
               {!floor ? <div className="flex size-full items-center justify-center" aria-busy><Spinner className="size-5 text-muted-foreground" /></div> : <>
                 <TabsContent value="plan" className="min-h-0">
-                  <Plan floor={floor} solution={solved} banned={banned} selected={selected} onSelect={setSelected} onToggleBan={toggleBan} />
+                  <Plan floor={floor} solution={solved} colorBy={colorBy} banned={banned} selected={selected} onSelect={setSelected} onToggleBan={toggleBan} />
                 </TabsContent>
                 <TabsContent value="3d" className="min-h-0">
                   <Suspense fallback={<div className="flex size-full items-center justify-center"><Spinner className="size-5 text-muted-foreground" /></div>}>
-                    <Model3D floor={floor} request={request} solvedKey={solvedKey} selected={selected} focus={focus} onSelect={setSelected} />
+                    <Model3D floor={floor} request={request} solvedKey={solvedKey} solution={solved} colorBy={colorBy} selected={selected} focus={focus} onSelect={setSelected} />
                   </Suspense>
                 </TabsContent>
               </>}
-              {sizes.length > 0 && (
-                <ul aria-label="Cable sizes in this design" className="num pointer-events-none absolute bottom-3 left-3 flex max-w-[60%] flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-background px-2.5 py-1.5 text-xs shadow-xs">
-                  <li className="text-muted-foreground">mm²</li>
-                  {sizes.map(s => (
-                    <li key={s} className="flex items-center gap-1.5">
-                      <span className="h-1.5 w-4 rounded-full" style={{ background: sizeColor(s, floor!.cables) }} />{s}
-                    </li>
-                  ))}
-                </ul>
-              )}
+              {floor && solved && <Legend floor={floor} solution={solved} colorBy={colorBy} onColorBy={setColorBy} />}
               {(infeasible || error) && (
                 <Alert variant="destructive" className="absolute top-14 left-1/2 w-[min(28rem,calc(100%-1.5rem))] -translate-x-1/2 animate-in bg-background shadow-md duration-200 fade-in">
                   <CircleAlertIcon />
@@ -223,10 +217,13 @@ export default function App() {
             {floor && <Schedules floor={floor} solution={solved} busy={phase !== 'done' && !solved} selected={selected} onSelect={setSelected} />}
           </div>
 
-          <aside aria-label="Result" className="flex flex-col gap-5 border-t p-4 lg:overflow-y-auto lg:border-t-0 lg:border-l">
-            {infeasible ? <p className="text-muted-foreground">No design under these rules.</p>
-              : <ResultPanel solution={solved} stale={busy && solved != null} proving={phase === 'proving'} baseline={base ? { name: first.name, ...base } : undefined} />}
-            {floor && <Inspector floor={floor} solution={solved} selected={selected} banned={banned} onToggleBan={toggleBan} />}
+          <aside aria-label="Result" className="flex min-h-0 flex-col border-t lg:border-t-0 lg:border-l">
+            <div tabIndex={0} className="flex flex-col gap-5 p-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+              {infeasible ? <p className="text-muted-foreground">No design under these rules.</p>
+                : <ResultPanel solution={solved} stale={busy && solved != null} proving={phase === 'proving'} baseline={base ? { name: first.name, ...base } : undefined} />}
+              {floor && <Inspector floor={floor} solution={solved} selected={selected} banned={banned} onToggleBan={toggleBan} />}
+            </div>
+            {floor && <Assistant floor={floor} rules={rules} objective={objective} log={book.list.filter(s => s.ask)} active={current.id} onApply={applyAssist} onSelect={pick} />}
           </aside>
         </div>
       </SidebarInset>
