@@ -75,6 +75,7 @@ export function Plan({ floor, solution, colorBy, banned, selected, onSelect, onT
   const [hover, setHover] = useState<string | null>(null)
   const drag = useRef<{ x: number; y: number; cx: number; cy: number } | null>(null)
   const moved = useRef(false) // a pan that ends over a cable must not select it
+  const measured = useRef({ w: 0, h: 0 }) // the last size the observer saw, to tell a fitted view from a zoomed one
 
   const Y = (y: number) => d - y // sheet y grows down, north is up
   const fitK = useCallback((s: { w: number; h: number }) =>
@@ -86,14 +87,12 @@ export function Plan({ floor, solution, colorBy, banned, selected, onSelect, onT
   useLayoutEffect(() => {
     const el = host.current!
     const ro = new ResizeObserver(() => {
-      const r = el.getBoundingClientRect()
-      setSize(prev => {
-        const next = { w: r.width, h: r.height }
-        // Keep "fit" fitted through a resize; leave a view the user zoomed alone.
-        setView(v => (v.k === 0 || Math.abs(v.k - fitK(prev)) < 1e-6
-          ? { cx: (w + MARGIN.r - MARGIN.l) / 2, cy: (d + MARGIN.b - MARGIN.t) / 2, k: fitK(next) } : v))
-        return next
-      })
+      const r = el.getBoundingClientRect(), prev = measured.current, next = { w: r.width, h: r.height }
+      measured.current = next
+      setSize(next)
+      // Keep "fit" fitted through a resize; leave a view the user zoomed alone.
+      setView(v => (v.k === 0 || Math.abs(v.k - fitK(prev)) < 1e-6
+        ? { cx: (w + MARGIN.r - MARGIN.l) / 2, cy: (d + MARGIN.b - MARGIN.t) / 2, k: fitK(next) } : v))
     })
     ro.observe(el)
     return () => ro.disconnect()
