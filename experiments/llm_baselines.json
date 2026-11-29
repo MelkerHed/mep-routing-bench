@@ -1,0 +1,101 @@
+{
+ "run": "2026-11-29, floor_01, 3 cases, default BENCH_MODEL and BENCH_EFFORT in bench/llm.py",
+ "summary": {
+  "pure_llm": {
+   "valid": "1/3",
+   "ai_usd": 0.1676,
+   "effective_cost_per_pass_usd": 0.1676
+  },
+  "agent": {
+   "valid": "3/3",
+   "ai_usd": 0.0351,
+   "effective_cost_per_pass_usd": 0.0117
+  }
+ },
+ "rows": [
+  {
+   "method": "pure_llm",
+   "case": "base",
+   "valid": true,
+   "verifier_errors": [],
+   "cost_usd": 1825.0,
+   "z_star_usd": 1825.0,
+   "gap_usd": 0.0,
+   "input_tokens": 2428,
+   "output_tokens": 1565,
+   "ai_usd": 0.041012
+  },
+  {
+   "method": "pure_llm",
+   "case": "clash",
+   "valid": false,
+   "verifier_errors": [
+    "RS6: voltage drop 3.07% exceeds 3.0%",
+    "RS4: voltage drop 3.42% exceeds 3.0%"
+   ],
+   "cost_usd": 2694.4,
+   "z_star_usd": 2748.0,
+   "gap_usd": null,
+   "input_tokens": 2449,
+   "output_tokens": 3807,
+   "ai_usd": 0.085936
+  },
+  {
+   "method": "pure_llm",
+   "case": "strict",
+   "valid": false,
+   "verifier_errors": [
+    "RS6: voltage drop 2.08% exceeds 2.0%",
+    "RM6: voltage drop 2.22% exceeds 2.0%"
+   ],
+   "cost_usd": 2033.9,
+   "z_star_usd": 2054.9,
+   "gap_usd": null,
+   "input_tokens": 2434,
+   "output_tokens": 1546,
+   "ai_usd": 0.040656
+  },
+  {
+   "method": "agent",
+   "case": "base",
+   "valid": true,
+   "verifier_errors": [],
+   "cost_usd": 1825.0,
+   "z_star_usd": 1825.0,
+   "gap_usd": 0.0,
+   "iterations": 1,
+   "input_tokens": 1229,
+   "output_tokens": 335,
+   "ai_usd": 0.011616,
+   "solver_seconds": 0.14
+  },
+  {
+   "method": "agent",
+   "case": "clash",
+   "valid": true,
+   "verifier_errors": [],
+   "cost_usd": 2748.0,
+   "z_star_usd": 2748.0,
+   "gap_usd": 0.0,
+   "iterations": 1,
+   "input_tokens": 1250,
+   "output_tokens": 343,
+   "ai_usd": 0.01186,
+   "solver_seconds": 0.33
+  },
+  {
+   "method": "agent",
+   "case": "strict",
+   "valid": true,
+   "verifier_errors": [],
+   "cost_usd": 2054.9,
+   "z_star_usd": 2054.9,
+   "gap_usd": 0.0,
+   "iterations": 1,
+   "input_tokens": 1235,
+   "output_tokens": 335,
+   "ai_usd": 0.01164,
+   "solver_seconds": 0.15
+  }
+ ]
+}
