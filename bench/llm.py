@@ -8,6 +8,8 @@ from langfuse import get_client
 MODEL = os.environ.get("BENCH_MODEL", "claude-opus-5-5")
 EFFORT = os.environ.get("BENCH_EFFORT", "medium")
 # USD per 1M tokens (input, output). Used for effective_cost_per_pass; Langfuse also prices the trace itself.
+# The environment reserves ANTHROPIC_API_KEY, so the bench reads its own name first.
+API_KEY = os.environ.get("MEP_ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
 PRICES = {"claude-opus-5-5": (4.0, 20.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-haiku-5-5": (0.10, 0.50)}
 
 
@@ -15,7 +17,7 @@ def call(name: str, system: str, prompt: str, schema: dict) -> tuple[dict, float
     """Returns (parsed JSON, USD spent). Raises on refusal or truncation rather than scoring a half answer."""
     with get_client().start_as_current_observation(as_type="generation", name=name, model=MODEL,
                                                    model_parameters={"effort": EFFORT}, input=prompt) as gen:
-        msg = anthropic.Anthropic().beta.messages.create(
+        msg = anthropic.Anthropic(api_key=API_KEY).beta.messages.create(
             model=MODEL, max_tokens=16000, system=system,
             messages=[{"role": "user", "content": prompt}],
             output_config={"effort": EFFORT, "format": {"type": "json_schema", "schema": schema}},
