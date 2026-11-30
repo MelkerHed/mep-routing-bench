@@ -25,9 +25,10 @@ type Props = {
   setObjective: (o: Objective) => void
   onAllow: (a: string, b: string) => void
   onPick: (edge: string) => void
+  onDraw: (tray: [string, string]) => void
 }
 
-export function AppSidebar({ floor, scenarios, active, summaryOf, onSelect, onAdd, onDelete, setRules, setObjective, onAllow, onPick }: Props) {
+export function AppSidebar({ floor, scenarios, active, summaryOf, onSelect, onAdd, onDelete, setRules, setObjective, onAllow, onPick, onDraw }: Props) {
   return (
     <Sidebar>
       <SidebarHeader className="h-12 flex-row items-center gap-2.5 border-b px-4">
@@ -58,7 +59,7 @@ export function AppSidebar({ floor, scenarios, active, summaryOf, onSelect, onAd
         </SidebarGroup>
         <SidebarSeparator className="mx-4" />
         <SidebarGroup role="group" aria-label="Design rules" className="p-4">
-          {floor ? <RulesPanel floor={floor} rules={active.rules} setRules={setRules} objective={active.objective} setObjective={setObjective} onAllow={onAllow} onPick={onPick} />
+          {floor ? <RulesPanel floor={floor} rules={active.rules} setRules={setRules} objective={active.objective} setObjective={setObjective} onAllow={onAllow} onPick={onPick} onDraw={onDraw} />
             : <div className="flex flex-col gap-3" aria-busy><Skeleton className="h-8 w-full" /><Skeleton className="h-40 w-full" /></div>}
         </SidebarGroup>
       </SidebarContent>

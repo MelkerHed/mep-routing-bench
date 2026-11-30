@@ -545,4 +545,11 @@ test('a cable taken out is supplied another way, and a tray drawn by hand become
   await rules(page).getByRole('button', { name: 'Remove the tray from T0_8 to T1_8' }).click()
   await expect(page.locator('[data-new-tray]')).toHaveCount(0)
   await expect(status(page)).toContainText('Proven optimal', { timeout: 30_000 })
+  // And drawn from the sidebar, without a pointer: only the places a tray can go are offered.
+  await rules(page).getByRole('combobox', { name: 'Add a tray' }).click()
+  await expect(page.getByRole('option')).toHaveText([/^T0_1 – T1_1/, /^T0_2 – T1_2/, /^T0_8 – T1_8/, /^T0_9 – T1_9 · 8\.7 m · \$348$/])
+  await page.getByRole('option', { name: /^T0_9/ }).click()
+  await expect(page.locator('[data-new-tray="T0_9|T1_9"]')).toHaveCount(1)
+  await expect(scenario(page, 'Base design, new tray')).toHaveCount(1) // the scenario the first tray made, not another
+  await expect(status(page)).toContainText('Proven optimal', { timeout: 30_000 })
 })

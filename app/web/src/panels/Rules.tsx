@@ -20,6 +20,7 @@ type Props = {
   setObjective: (o: Objective) => void
   onAllow: (a: string, b: string) => void
   onPick: (edge: string) => void
+  onDraw: (tray: [string, string]) => void
 }
 
 export function Heading({ children, action }: { children: React.ReactNode; action?: React.ReactNode }) {
@@ -58,7 +59,8 @@ function Limit({ id, label, value, onCommit }: { id: string; label: string; valu
   )
 }
 
-export function RulesPanel({ floor, rules, setRules, objective, setObjective, onAllow, onPick }: Props) {
+export function RulesPanel({ floor, rules, setRules, objective, setObjective, onAllow, onPick, onDraw }: Props) {
+  const open = Object.entries(floor.tray_options).filter(([k, o]) => o.why === null && !floor.routes[k]) // where a tray can still be drawn
   const changed = JSON.stringify(rules) !== JSON.stringify(DEFAULT_RULES)
   const kw = Object.values(floor.rooms).reduce((s, r) => s + r.kw, 0)
   return (
@@ -127,9 +129,9 @@ export function RulesPanel({ floor, rules, setRules, objective, setObjective, on
         </section>
       )}
 
-      {rules.new_trays && rules.new_trays.length > 0 && (
-        <section className="flex flex-col gap-2">
-          <Heading>New trays</Heading>
+      <section className="flex flex-col gap-2">
+        <Heading>New trays</Heading>
+        {rules.new_trays && rules.new_trays.length > 0 && (
           <ul className="flex flex-col gap-1">
             {rules.new_trays.map(([a, b]) => {
               const k = edgeKey(a, b), m = floor.tray_options[k]?.m ?? 0
@@ -143,8 +145,19 @@ export function RulesPanel({ floor, rules, setRules, objective, setObjective, on
               )
             })}
           </ul>
-        </section>
-      )}
+        )}
+        {/* The same tray the plan's Draw tray tool draws, for a keyboard. */}
+        {open.length > 0 && (
+          <Select value="" onValueChange={k => onDraw(k.split('|') as [string, string])}>
+            <SelectTrigger aria-label="Add a tray" className="w-full"><SelectValue placeholder="Add a tray" /></SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {open.map(([k, o]) => <SelectItem key={k} value={k}>{k.replace('|', ' – ')} · {o.m} m · {usd(o.m * floor.tray_usd_m)}</SelectItem>)}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        )}
+      </section>
 
       <Separator />
 
