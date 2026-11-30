@@ -10,7 +10,13 @@ import { cn } from '@/lib/utils'
 
 export type Selection = { kind: 'load' | 'arc' | 'edge' | 'space'; id: string } | null
 /** Editing by hand: the nodes that could supply a node instead, and the two changes the plan can make. */
-export type Edit = { options: (node: string) => string[]; refeed: (node: string, from: string) => void; resize: (run: string, size: number) => void }
+/** One change by hand: a node supplied from another, or a run on another size. */
+export type Change = { node: string; from: string } | { run: string; size: number }
+export type Edit = {
+  options: (node: string) => string[]; refeed: (node: string, from: string) => void; resize: (run: string, size: number) => void
+  /** What the checker would say of the design after a change, before it is made; null when it changes nothing. */
+  preview: (c: Change) => Promise<{ delta: number; violations: number } | null>
+}
 
 type Props = {
   floor: Floor
@@ -118,6 +124,20 @@ export function Plan({ floor, solution, colorBy, banned, selected, onSelect, onT
   const [aim, setAim] = useState<string | null>(null) // the supply the drag would take if released now
   const [carry, setCarry] = useState<{ size: number; on: boolean } | null>(null)
   const press = useRef({ x: 0, y: 0, size: 0 }), band = useRef<SVGLineElement>(null), ghost = useRef<HTMLDivElement>(null)
+  // What letting go now would do, and the checker's word on it once it has answered.
+  const want = useMemo<Change | null>(() => (grab && aim ? { node: grab.v, from: aim } : carry?.on && hover ? { run: hover, size: carry.size } : null), [grab, aim, carry, hover])
+  const [seen, setSeen] = useState<{ of: Change; delta: number; violations: number } | null>(null)
+  useEffect(() => {
+    if (!want || !edit) return
+    let live = true
+    edit.preview(want).then(r => { if (live) setSeen(r && { of: want, ...r }) }, () => {}) // a failed preview says nothing; the drop reports it
+    return () => { live = false }
+  }, [want, edit])
+  const verdict = want && seen?.of === want ? seen : null
+  const follow = (e: { clientX: number; clientY: number }) => {
+    const box = host.current!.getBoundingClientRect()
+    if (ghost.current) ghost.current.style.translate = `${e.clientX - box.left - 30}px ${e.clientY - box.top - 36}px`
+  }
 
   const Y = (y: number) => d - y // sheet y grows down, north is up
   const fitK = useCallback((s: { w: number; h: number }) =>
@@ -221,14 +241,15 @@ export function Plan({ floor, solution, colorBy, banned, selected, onSelect, onT
     onPointerMove: (e: React.PointerEvent<SVGElement>) => {
       if (grab?.v !== id || !(moved.current ||= far(e))) return
       const box = host.current!.getBoundingClientRect(), x = vb.x + (e.clientX - box.left) / view.k, y = d - (vb.y + (e.clientY - box.top) / view.k)
-      const b = band.current
-      if (b) { b.setAttribute('x2', String(x)); b.setAttribute('y2', String(Y(y))); b.setAttribute('opacity', '1') }
       let best: string | null = null, least = Infinity
       if (Math.hypot(x - floor.nodes[id].x, y - floor.nodes[id].y) > 0.8) for (const u of opts) {
         const off = distTo(floor.routes[edgeKey(u, id)], x, y), score = off + 0.2 * Math.hypot(x - floor.nodes[u].x, y - floor.nodes[u].y)
         if (off < 2.5 && score < least) { best = u; least = score }
       }
-      setAim(best)
+      // The line to the pointer snaps onto the supply it would take.
+      const b = band.current, to = best ? floor.nodes[best] : { x, y }
+      if (b) { b.setAttribute('x2', String(to.x)); b.setAttribute('y2', String(Y(to.y))); b.setAttribute('opacity', '1') }
+      follow(e); setAim(best)
     },
     onPointerUp: () => { if (grab?.v === id && aim && moved.current) edit?.refeed(id, aim); setGrab(null); setAim(null) },
     onPointerCancel: () => { setGrab(null); setAim(null) },
@@ -549,8 +570,7 @@ export function Plan({ floor, solution, colorBy, banned, selected, onSelect, onT
                 onPointerDown={e => { if (e.button === 0) { e.currentTarget.setPointerCapture(e.pointerId); moved.current = false; press.current = { x: e.clientX, y: e.clientY, size: c.size_mm2 } } }}
                 onPointerMove={e => {
                   if (press.current.size !== c.size_mm2 || !(moved.current ||= far(e))) return
-                  const box = host.current!.getBoundingClientRect()
-                  if (ghost.current) ghost.current.style.translate = `${e.clientX - box.left - 30}px ${e.clientY - box.top - 36}px`
+                  follow(e)
                   if (!carry?.on || carry.size !== c.size_mm2) setCarry({ size: c.size_mm2, on: true })
                   setHover(runAt(e))
                 }}
@@ -571,8 +591,12 @@ export function Plan({ floor, solution, colorBy, banned, selected, onSelect, onT
           ))}
         </div>
         <div ref={ghost} aria-hidden className={cn('num pointer-events-none absolute top-0 left-0 z-20 flex h-7 items-center gap-2 rounded-md border bg-background px-2 text-xs font-medium shadow-lg transition-[opacity,scale,rotate] duration-150 ease-out',
-          carry?.on ? 'scale-105 -rotate-3 opacity-100' : 'scale-75 opacity-0')}>
-          <span className="h-1.5 w-4 rounded-full" style={{ background: floor.cables.find(c => c.size_mm2 === carry?.size)?.color }} />{carry?.size} mm²
+          carry?.on ? 'scale-105 -rotate-3 opacity-100' : verdict ? 'opacity-100' : 'scale-75 opacity-0')} data-testid="drag-preview">
+          {carry && !grab && <><span className="h-1.5 w-4 rounded-full" style={{ background: floor.cables.find(c => c.size_mm2 === carry.size)?.color }} />{carry.size} mm²</>}
+          {verdict && <>
+            <span className="text-muted-foreground">{verdict.delta === 0 ? 'same cost' : `${verdict.delta > 0 ? '+' : '−'}${usd(Math.abs(verdict.delta))}`}</span>
+            <span className={verdict.violations ? 'text-destructive' : 'text-ok'}>{verdict.violations ? `${verdict.violations} ${verdict.violations === 1 ? 'violation' : 'violations'}` : 'meets the rules'}</span>
+          </>}
         </div>
       </>}
 

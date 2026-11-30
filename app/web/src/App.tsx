@@ -5,7 +5,7 @@ import { check, download, getFloor, ifcBytes, solve, solveStream, type Assist, t
 import { edgeKey, feedPath, usd, type ColorBy } from './cables'
 import { feedOptions, refeed, type Arc } from './edit'
 import { Splitter, useLayout } from './layout'
-import { Plan, type Edit, type Selection } from './Plan'
+import { Plan, type Change, type Edit, type Selection } from './Plan'
 import { Assistant } from './panels/Assistant'
 import { Legend } from './panels/Legend'
 import { Inspector, ResultPanel } from './panels/Results'
@@ -165,19 +165,40 @@ export default function App() {
   }, [selected, solved, floor])
 
   // An edit by hand goes to the same independent checker as a solver's design and comes back with its schedules.
+  // Checks already asked for under these rules, so the preview while dragging and the drop it leads to are one request.
+  const judged = useMemo(() => new Map<string, Promise<Solved>>(), [rules, objective])
+  const judge = useCallback((arcs: Arc[]) => {
+    const k = arcs.map(a => `${a.from}>${a.to}:${a.size_mm2}`).sort().join()
+    let r = judged.get(k)
+    if (!r) { r = check({ floor: FLOOR, rules, objective, arcs }); judged.set(k, r); r.catch(() => judged.delete(k)) }
+    return r
+  }, [judged, rules, objective])
   const applyEdit = useCallback(async (arcs: Arc[]) => {
     const n = ++editSeq.current
     try {
-      const r = await check({ floor: FLOOR, rules, objective, arcs })
+      const r = await judge(arcs)
       if (n === editSeq.current) setEdits(e => [...e, r])
     } catch (e) { toast.error('That edit did not hold', { description: e instanceof Error ? e.message : String(e) }) }
-  }, [rules, objective])
+  }, [judge])
   const arcs = shown?.design.arcs
-  const byHand = useMemo<Edit | undefined>(() => (editing && floor && arcs ? {
-    options: v => feedOptions(floor, banned, arcs, v),
-    refeed: (v, u) => { const next = refeed(floor, banned, arcs, v, u); if (next) void applyEdit(next) },
-    resize: (k, size) => { if (arcs.some(a => edgeKey(a.from, a.to) === k && a.size_mm2 !== size)) void applyEdit(arcs.map(a => (edgeKey(a.from, a.to) === k ? { ...a, size_mm2: size } : a))) },
-  } : undefined), [editing, floor, arcs, banned, applyEdit])
+  const byHand = useMemo<Edit | undefined>(() => {
+    if (!editing || !floor || !shown || !arcs) return undefined
+    // The design a change would leave, or null when it changes nothing or cannot be done.
+    const after = (c: Change) => 'node' in c ? refeed(floor, banned, arcs, c.node, c.from)
+      : arcs.some(a => edgeKey(a.from, a.to) === c.run && a.size_mm2 !== c.size) ? arcs.map(a => (edgeKey(a.from, a.to) === c.run ? { ...a, size_mm2: c.size } : a)) : null
+    const apply = (c: Change) => { const next = after(c); if (next) void applyEdit(next) }
+    return {
+      options: v => feedOptions(floor, banned, arcs, v),
+      refeed: (node, from) => apply({ node, from }),
+      resize: (run, size) => apply({ run, size }),
+      preview: async c => {
+        const next = after(c)
+        if (!next) return null
+        const r = await judge(next)
+        return { delta: Math.round(headline(r) - headline(shown)), violations: r.verify.errors.length } // the cost of this one change, and where it leaves the rules
+      },
+    }
+  }, [editing, floor, shown, arcs, banned, applyEdit, judge])
   const undo = useCallback(() => { editSeq.current++; setEdits(e => e.slice(0, -1)) }, [])
   const reset = () => {
     const was = edits, n = ++editSeq.current

@@ -333,8 +333,12 @@ test('editing by hand: a load moved to another tray and a thinner cable both go 
   await page.mouse.move(load.x, load.y); await page.mouse.down(); await page.mouse.move(load.x + 6, load.y + 6, { steps: 2 })
   await expect(page.locator('[data-option]')).toHaveCount(1)
   const target = await at('[data-option] circle')
-  await page.mouse.move(target.x, target.y, { steps: 8 }); await page.mouse.up()
-  await expect(page.getByTestId('edit-delta')).toHaveText(/^\+\$\d+ vs the solver$/)
+  await page.mouse.move(target.x, target.y, { steps: 8 })
+  const preview = page.getByTestId('drag-preview') // the checker's word on the move before it is made
+  await expect(preview).toHaveText(/^\+\$\d+(meets the rules|\d+ violations?)$/)
+  const promised = (await preview.innerText()).match(/\+\$\d+/)![0]
+  await page.mouse.up()
+  await expect(page.getByTestId('edit-delta')).toHaveText(`${promised} vs the solver`)
   await expect(page.locator('[data-gone]')).not.toHaveCount(0) // the run it left fades out in red
   await expect(page.getByTestId('delta')).toContainText("vs the solver's design")
   expect(await figure(page, 'Build cost')).toBeGreaterThan(base)
@@ -364,7 +368,9 @@ test('editing by hand: a load moved to another tray and a thinner cable both go 
     return { x: q.x * m.a + m.e, y: q.y * m.d + m.f }
   })
   const chip = (await page.getByRole('group', { name: 'Cable sizes' }).getByRole('button', { name: '120', exact: true }).boundingBox())!
-  await page.mouse.move(chip.x + 10, chip.y + 10); await page.mouse.down(); await page.mouse.move(run.x, run.y, { steps: 10 }); await page.mouse.up()
+  await page.mouse.move(chip.x + 10, chip.y + 10); await page.mouse.down(); await page.mouse.move(run.x, run.y, { steps: 10 })
+  await expect(preview).toHaveText(/^120 mm²\+\$\d+meets the rules$/)
+  await page.mouse.up()
   await expect(page.getByTestId('edit-delta')).toHaveText(/^\+\$\d+ vs the solver$/)
 
   await page.getByRole('button', { name: 'Done' }).click()
