@@ -269,7 +269,10 @@ test('the key to the colours pops out of its chip and stays out across a reload'
   await expect(chip).toContainText('Loading')
   await expect(page.getByLabel('Cable colours')).toContainText('100 % of rating')
   await page.reload()
-  await expect(page.getByRole('button', { name: /Key, cables coloured by/ })).toHaveAttribute('aria-expanded', 'true', { timeout: 30_000 })
+  await expect(chip).toHaveAttribute('aria-expanded', 'true', { timeout: 30_000 })
+  await page.getByRole('button', { name: 'Minimise the key' }).click() // the minus on the panel puts it away, focus back on the chip
+  await expect(key).toHaveCSS('opacity', '0')
+  await expect(chip).toBeFocused()
 })
 
 test('panel edges move by keyboard and by drag, and the sizes survive a reload', async ({ page }) => {

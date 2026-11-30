@@ -1,4 +1,5 @@
-import { ChevronUpIcon } from 'lucide-react'
+import { useRef } from 'react'
+import { ChevronUpIcon, MinusIcon } from 'lucide-react'
 import type { Floor, Solved } from '../api'
 import { nearRating, RAMP, headroom, scaleOf, sizeColor, type ColorBy } from '../cables'
 import { Button } from '@/components/ui/button'
@@ -14,6 +15,7 @@ type Props = { floor: Floor; solution: Solved; colorBy: ColorBy; onColorBy: (c: 
 
 /** The key to the cable colours and the switch for what they mean: a chip that opens a vertical panel above itself. */
 export function Legend({ floor, solution, colorBy, onColorBy, open, onOpen, className }: Props) {
+  const chip = useRef<HTMLButtonElement>(null)
   const scale = scaleOf(solution.rows, solution.loads.map(l => l.limit_pct))
   const near = solution.rows.some(nearRating) || solution.loads.some(l => headroom(l.drop_pct, l.limit_pct) >= 0.9)
   const top = colorBy === 'load' ? '100 % of rating' : colorBy === 'drop' ? `${scale.drop} % drop` : `${scale.loss.toFixed(1)} W/m lost`
@@ -26,6 +28,10 @@ export function Legend({ floor, solution, colorBy, onColorBy, open, onOpen, clas
       <div id="legend" inert={!open}
         className={cn('absolute bottom-full left-0 mb-2 flex w-44 origin-bottom-left flex-col gap-1.5 rounded-lg border bg-background p-1.5 shadow-md transition-[opacity,scale,translate] duration-200 ease-out',
           !open && 'pointer-events-none translate-y-1.5 scale-95 opacity-0')}>
+        <div className="flex items-center justify-between pl-2 text-muted-foreground">
+          Colour by
+          <Button variant="ghost" size="icon-xs" aria-label="Minimise the key" onClick={() => { onOpen(false); chip.current?.focus() }}><MinusIcon /></Button>
+        </div>
         <ToggleGroup type="single" orientation="vertical" size="sm" value={colorBy} onValueChange={v => { if (v) onColorBy(v as ColorBy) }} aria-label="Colour cables by" className="w-full flex-col items-stretch gap-0.5">
           {MODES.map(m => <ToggleGroupItem key={m.value} value={m.value} className="h-7 justify-start px-2 text-xs">{m.label}</ToggleGroupItem>)}
         </ToggleGroup>
@@ -48,7 +54,7 @@ export function Legend({ floor, solution, colorBy, onColorBy, open, onOpen, clas
           {near && <div className="flex items-center gap-2 pt-0.5 text-muted-foreground"><span className="mx-1 size-2 shrink-0 rounded-full border-[1.5px] border-warn" />within 10 % of a limit</div>}
         </div>
       </div>
-      <Button variant="outline" size="sm" aria-expanded={open} aria-controls="legend" className="bg-background shadow-xs" onClick={() => onOpen(!open)}>
+      <Button ref={chip} variant="outline" size="sm" aria-expanded={open} aria-controls="legend" className="bg-background shadow-xs" onClick={() => onOpen(!open)}>
         <span className="h-1.5 w-5 rounded-full" style={{ background: swatch }} />
         <span className="sr-only">Key, cables coloured by </span>{MODES.find(m => m.value === colorBy)!.label}
         <ChevronUpIcon data-icon="inline-end" className={cn('transition-transform duration-200', open && 'rotate-180')} />
