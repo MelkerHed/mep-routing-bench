@@ -361,6 +361,14 @@ test('editing by hand: a load moved to another tray and a thinner cable both go 
   await expect(status(page)).toContainText(/Edited by hand · \d+ violations?/)
   expect(await serious(page)).toEqual([])
 
+  // Fix upsizes what the checker flagged and nothing else, and one undo takes the whole fix back.
+  await page.getByRole('button', { name: 'Fix' }).click()
+  await expect(status(page)).toContainText('Edited by hand · meets the rules')
+  await expect(page.getByTestId('edit-delta')).toHaveText('same as the solver')
+  await expect(page.getByRole('button', { name: 'Fix' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Undo the last edit' }).click()
+  await expect(status(page)).toContainText(/Edited by hand · \d+ violations?/)
+
   // A size dragged from the palette onto a run: the same change, by drag and drop.
   await page.getByRole('button', { name: "Back to the solver's design" }).click()
   const run = await page.locator('[data-edge="R|T0_3"]').evaluate((el: SVGPolylineElement) => {

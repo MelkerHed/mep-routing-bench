@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { Floor } from './api'
-import { feedOptions, refeed, subtree, type Arc } from './edit'
+import type { Floor, LoadResult, Row } from './api'
+import { feedOptions, refeed, repair, subtree, type Arc } from './edit'
 
 // R feeds A, A feeds B, B feeds the load L. C is a tray node without cable; L could also drop from A.
 const node = (kind: 'riser' | 'waypoint' | 'room') => ({ x: 0, y: 0, kind })
@@ -32,5 +32,17 @@ describe('editing a design by hand', () => {
   it('respects excluded runs', () => {
     expect(feedOptions(floor, new Set(['C|R']), arcs, 'B')).toEqual([])
     expect(refeed(floor, new Set(['C|R']), arcs, 'B', 'C')).toBeNull()
+  })
+  it('repairs by size alone: ratings first, then the run that drops most on the way to the worst load', () => {
+    const cables = [{ size_mm2: 2.5, amp_a: 24 }, { size_mm2: 4, amp_a: 32 }, { size_mm2: 6, amp_a: 41 }] as Floor['cables']
+    const row = (from: string, to: string, size_mm2: number, current_a: number, drop_pct: number) => ({ from, to, size_mm2, current_a, drop_pct }) as Row
+    const load = (drop_pct: number) => [{ id: 'L', drop_pct, limit_pct: 3 }] as LoadResult[]
+    const over = [row('R', 'A', 2.5, 30, 1), row('A', 'L', 2.5, 10, 2.5)]
+    expect(runs(repair(cables, 2.5, over, load(3.5)))).toEqual(['A>L:2.5', 'R>A:4']) // 30 A needs 4 mm2; the drop waits its turn
+    const rated = [row('R', 'A', 4, 30, 0.7), row('A', 'L', 2.5, 10, 2.5)]
+    expect(runs(repair(cables, 2.5, rated, load(3.2)))).toEqual(['A>L:4', 'R>A:4'])
+    expect(runs(repair(cables, 4, rated, load(2)))).toEqual(['A>L:4', 'R>A:4']) // below the smallest size allowed
+    expect(repair(cables, 2.5, rated, load(2))).toBeNull()
+    expect(repair(cables, 2.5, [row('R', 'A', 6, 30, 2), row('A', 'L', 6, 10, 2)], load(4))).toBeNull() // nothing larger to lay
   })
 })

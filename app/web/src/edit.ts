@@ -1,4 +1,4 @@
-import type { Floor } from './api'
+import type { Floor, LoadResult, Row } from './api'
 import { edgeKey } from './cables'
 
 /** Editing a design by hand. Every edit keeps it one tree from the riser to every load, so the checker can always
@@ -59,4 +59,26 @@ export function refeed(floor: Floor, banned: Set<string>, arcs: Arc[], v: string
     cut = keep.length < next.length; next = keep
   }
   return next
+}
+
+/** One step toward a design that meets the rules by cable size alone. Every run carrying more than its rating, or
+ *  thinner than the smallest size allowed, goes up to the smallest size that holds. With none of those left, the load
+ *  furthest over its voltage-drop limit gets the run that drops most on its way one size up. Null when there is
+ *  nothing left to upsize. Only meant for a design the checker has refused: a load exactly at its limit counts. */
+export function repair(cables: Floor['cables'], minSize: number, rows: Row[], loads: LoadResult[]): Arc[] | null {
+  const top = cables[cables.length - 1].size_mm2
+  const sized = (fix: Map<string, number>) => rows.map(r => ({ from: r.from, to: r.to, size_mm2: fix.get(r.to) ?? r.size_mm2 }))
+  const fix = new Map<string, number>()
+  for (const r of rows) {
+    const need = Math.max(minSize, cables.find(c => c.amp_a >= r.current_a)?.size_mm2 ?? top)
+    if (need > r.size_mm2) fix.set(r.to, need)
+  }
+  if (fix.size) return sized(fix)
+  const into = new Map(rows.map(r => [r.to, r]))
+  for (const l of loads.filter(l => l.drop_pct >= l.limit_pct).sort((a, b) => b.drop_pct / b.limit_pct - a.drop_pct / a.limit_pct)) {
+    let weak: Row | undefined
+    for (let r = into.get(l.id); r; r = into.get(r.from)) if (r.size_mm2 < top && (!weak || r.drop_pct > weak.drop_pct)) weak = r
+    if (weak) return sized(new Map([[weak.to, cables.find(c => c.size_mm2 > weak.size_mm2)!.size_mm2]]))
+  }
+  return null
 }

@@ -1,9 +1,9 @@
-import { CircleAlertIcon, DownloadIcon, Maximize2Icon, Minimize2Icon, PencilIcon, RotateCcwIcon, Undo2Icon } from 'lucide-react'
+import { CircleAlertIcon, DownloadIcon, Maximize2Icon, Minimize2Icon, PencilIcon, RotateCcwIcon, Undo2Icon, WrenchIcon } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { check, download, getFloor, ifcBytes, solve, solveStream, type Assist, type Floor, type Objective, type Rules, type Solution, type Solved, type SolveRequest, type TracePoint } from './api'
 import { edgeKey, feedPath, usd, type ColorBy } from './cables'
-import { feedOptions, refeed, type Arc } from './edit'
+import { feedOptions, refeed, repair, type Arc } from './edit'
 import { Splitter, useLayout } from './layout'
 import { Plan, type Change, type Edit, type Selection } from './Plan'
 import { Assistant } from './panels/Assistant'
@@ -200,6 +200,25 @@ export default function App() {
     }
   }, [editing, floor, shown, arcs, banned, applyEdit, judge])
   const undo = useCallback(() => { editSeq.current++; setEdits(e => e.slice(0, -1)) }, [])
+  // Upsizes what the checker flagged and nothing else, a round at a time until it passes; the whole fix is one step to undo.
+  const [fixing, setFixing] = useState(false)
+  const fix = async () => {
+    if (!floor || !shown) return
+    const n = ++editSeq.current
+    setFixing(true)
+    try {
+      let cur = shown
+      for (let round = 0; round < 40 && cur.verify.errors.length > 0; round++) {
+        const next = repair(floor.cables, rules.min_size_mm2, cur.rows, cur.loads)
+        if (!next) break
+        cur = await judge(next)
+      }
+      if (n !== editSeq.current) return
+      if (cur !== shown) setEdits(e => [...e, cur])
+      if (cur.verify.errors.length > 0) toast('Cable size alone does not fix this', { description: `${cur.verify.errors.length} ${cur.verify.errors.length === 1 ? 'violation is' : 'violations are'} left.` })
+    } catch (e) { toast.error('The fix did not hold', { description: e instanceof Error ? e.message : String(e) }) }
+    finally { setFixing(false) }
+  }
   const reset = () => {
     const was = edits, n = ++editSeq.current
     setEdits([])
@@ -327,6 +346,12 @@ export default function App() {
                   {full ? status : !editing && <span className="w-2" />}
                   {editing && (
                     <span className="flex items-center">
+                      {broken > 0 && (
+                        <Tooltip>
+                          <TooltipTrigger asChild><Button variant="ghost" size="sm" disabled={fixing} onClick={() => void fix()}>{fixing ? <Spinner data-icon="inline-start" /> : <WrenchIcon data-icon="inline-start" />}Fix</Button></TooltipTrigger>
+                          <TooltipContent side="bottom">Upsize what the checker flagged</TooltipContent>
+                        </Tooltip>
+                      )}
                       <Tooltip>
                         <TooltipTrigger asChild><Button variant="ghost" size="icon-sm" aria-label="Undo the last edit" disabled={edits.length === 0} onClick={undo}><Undo2Icon /></Button></TooltipTrigger>
                         <TooltipContent side="bottom">Undo</TooltipContent>
