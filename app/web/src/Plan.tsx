@@ -1,18 +1,19 @@
-import { ActivityIcon, BanIcon, Grid3x3Icon, MaximizeIcon, MinusIcon, PlusIcon, ShieldCheckIcon, TagIcon } from 'lucide-react'
+import { ActivityIcon, BanIcon, EraserIcon, Grid3x3Icon, MaximizeIcon, MinusIcon, MousePointer2Icon, PlusIcon, ShieldCheckIcon, TagIcon, WaypointsIcon } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import type { Door, Floor, Pt, Row, Solved, Space } from './api'
 import { cableColor, edgeKey, feedPath, headroom, nearRating, scaleOf, strokeFor, usd, type ColorBy } from './cables'
 import { Button } from '@/components/ui/button'
+import { Separator } from '@/components/ui/separator'
 import { Toggle } from '@/components/ui/toggle'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 
 export type Selection = { kind: 'load' | 'arc' | 'edge' | 'space'; id: string } | null
-/** Editing by hand: the nodes that could supply a node instead, and the two changes the plan can make. */
-/** One change by hand: a node supplied from another, or a run on another size. */
-export type Change = { node: string; from: string } | { run: string; size: number }
+/** One change by hand: a node supplied from another, a run on another size, a cable taken out so that its far end
+ *  is supplied another way, or a new tray between two junctions. */
+export type Change = { node: string; from: string } | { run: string; size: number } | { cut: string } | { tray: [string, string] }
 /** The checker's word on a change before it is made. `refused` is set when strict placing would turn it away. */
 export type Verdict = { delta: number; violations: number; refused?: string }
 export type Edit = {
@@ -131,24 +132,31 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
   const moved = useRef(false) // a pan that ends over a cable must not select it
   const measured = useRef({ w: 0, h: 0 }) // the last size the observer saw, to tell a fitted view from a zoomed one
   // Editing by hand. A node is dragged onto another run to be supplied from there; a size is dragged from the palette onto a cable.
-  const [grab, setGrab] = useState<{ v: string; opts: { u: string; why: string | null }[] } | null>(null)
+  const [tool, setTool] = useState<'move' | 'tray' | 'erase'>('move')
+  if (!edit && tool !== 'move') setTool('move')
+  const [grab, setGrab] = useState<{ v: string; tray: boolean; opts: { u: string; why: string | null }[] } | null>(null)
   const [aim, setAim] = useState<string | null>(null) // the supply the drag would take if released now
   const [held, setHeld] = useState(false) // a node is off its place and in the hand
   const [nope, setNope] = useState<{ why: string; n: number } | null>(null) // the last drop that was refused, and why
   const [carry, setCarry] = useState<{ size: number; on: boolean } | null>(null)
   const press = useRef({ x: 0, y: 0, size: 0 }), band = useRef<SVGLineElement>(null), ghost = useRef<HTMLDivElement>(null)
   // What letting go now would do, and the checker's word on it once it has answered.
-  const want = useMemo<Change | null>(() => (grab && aim ? { node: grab.v, from: aim } : carry?.on && hover ? { run: hover, size: carry.size } : null), [grab, aim, carry, hover])
+  const want = useMemo<Change | null>(() => (
+    grab && aim ? (grab.tray ? { tray: [grab.v, aim] } : { node: grab.v, from: aim })
+    : carry?.on && hover ? { run: hover, size: carry.size }
+    : tool === 'erase' && hover && solution?.rows.some(r => edgeKey(r.from, r.to) === hover) ? { cut: hover } : null
+  ), [grab, aim, carry, hover, tool, solution])
   const [seen, setSeen] = useState<(Verdict & { of: Change }) | null>(null)
   const no = want && edit ? edit.why(want) : null // a place that cannot take it says so before the drop
   useEffect(() => {
-    if (!want || !edit || edit.why(want)) return
+    if (!want || !edit || 'tray' in want || edit.why(want)) return // a tray has a price, not a verdict
     let live = true
     edit.preview(want).then(r => { if (live) setSeen(r && { of: want, ...r }) }, () => {}) // a failed preview says nothing; the drop reports it
     return () => { live = false }
   }, [want, edit])
   const verdict = want && seen?.of === want ? seen : null
   const refused = no ?? verdict?.refused ?? null
+  const span = want && 'tray' in want && !no ? floor.tray_options[edgeKey(...want.tray)] : null // the tray the drag would draw
   const hand = useRef({ x: 0, y: 0 })
   /** Keeps the tag by the hand and inside the sheet, whatever it has come to say. */
   const settle = () => {
@@ -236,7 +244,8 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
     return () => window.removeEventListener('keydown', onKey)
   }, [fit, zoom, onSelect])
 
-  const rows = solution?.rows
+  // A tray taken away takes its cable off the drawing at once; the design solved without it follows.
+  const rows = useMemo(() => solution?.rows.filter(r => floor.routes[edgeKey(r.from, r.to)]), [solution, floor])
   const used = useMemo(() => new Map((rows ?? []).map(r => [edgeKey(r.from, r.to), r])), [rows])
   const feedOf = useMemo(() => new Map((rows ?? []).map(r => [r.to, edgeKey(r.from, r.to)])), [rows]) // node -> the run into it
   const tags = useMemo(() => roomTags(floor), [floor])
@@ -275,22 +284,28 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
 
   const far = (e: { clientX: number; clientY: number }) => Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > 4
   /** Pointer handlers that let a node be dragged onto another supply. The nearest candidate run within reach is the aim. */
-  const dragNode = (id: string) => ({
+  const dragNode = (id: string, tray = false) => ({
     onPointerDown: (e: React.PointerEvent<SVGElement>) => {
       if (e.button !== 0) return
       e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId)
       moved.current = false; press.current = { x: e.clientX, y: e.clientY, size: 0 }
       // Every tray node beside it is a place to try: the ones that cannot supply it say why.
       const now = rows?.find(r => r.to === id)?.from
-      const opts = floor.edges.flatMap(([a, b]) => { const u = a === id ? b : b === id ? a : null; return u && u !== now && floor.nodes[u].kind !== 'room' ? [{ u, why: edit!.why({ node: id, from: u }) }] : [] })
-      setGrab({ v: id, opts }); setAim(null); setNope(null)
+      const opts = tray
+        // Drawing a tray: the junction straight across is the place to try, and says why when it cannot be one.
+        ? Object.keys(floor.tray_options).flatMap(k => { const [p, q] = k.split('|'), u = p === id ? q : q === id ? p : null; return u && !floor.routes[k] ? [{ u, why: edit!.why({ tray: [id, u] }) }] : [] })
+        : floor.edges.flatMap(([a, b]) => { const u = a === id ? b : b === id ? a : null; return u && u !== now && floor.nodes[u].kind !== 'room' ? [{ u, why: edit!.why({ node: id, from: u }) }] : [] })
+      setGrab({ v: id, tray, opts }); setAim(null); setNope(null)
     },
     onPointerMove: (e: React.PointerEvent<SVGElement>) => {
       if (grab?.v !== id || !(moved.current ||= far(e))) return
       if (!held) setHeld(true)
       const box = host.current!.getBoundingClientRect(), x = vb.x + (e.clientX - box.left) / view.k, y = d - (vb.y + (e.clientY - box.top) / view.k)
       let best: string | null = null, least = Infinity
-      if (Math.hypot(x - floor.nodes[id].x, y - floor.nodes[id].y) > 0.8) for (const { u } of grab.opts) {
+      if (tray) for (const [u, n] of Object.entries(floor.nodes)) { // any junction can be aimed at; the ones that cannot take a tray say why
+        const off = Math.hypot(x - n.x, y - n.y)
+        if (u !== id && n.kind === 'waypoint' && off < 1.6 && off < least) { best = u; least = off }
+      } else if (Math.hypot(x - floor.nodes[id].x, y - floor.nodes[id].y) > 0.8) for (const { u } of grab.opts) {
         const off = distTo(floor.routes[edgeKey(u, id)], x, y), score = off + 0.2 * Math.hypot(x - floor.nodes[u].x, y - floor.nodes[u].y)
         if (off < 2.5 && score < least) { best = u; least = score }
       }
@@ -299,7 +314,7 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
       if (b) { b.setAttribute('x2', String(to.x)); b.setAttribute('y2', String(Y(to.y))); b.setAttribute('opacity', '1') }
       follow(e); setAim(best)
     },
-    onPointerUp: (e: React.PointerEvent<SVGElement>) => { if (grab?.v === id && aim && moved.current) place({ node: id, from: aim }, e); setGrab(null); setAim(null); setHeld(false) },
+    onPointerUp: (e: React.PointerEvent<SVGElement>) => { if (grab?.v === id && aim && moved.current) place(tray ? { tray: [id, aim] } : { node: id, from: aim }, e); setGrab(null); setAim(null); setHeld(false) },
     onPointerCancel: () => { setGrab(null); setAim(null); setHeld(false) },
   })
   /** The run under the pointer, with or without cable: a size held over a bare tray is told so. */
@@ -315,7 +330,8 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
     callout = {
       ...screen(x, y),
       title: row ? `${row.ref} · ${row.size_mm2} mm²` : selected.id.replace('|', ' – '),
-      line: row ? `${row.current_a.toFixed(1)} A of ${row.rating_a} A · ${row.drop_pct.toFixed(2)} % drop` : banned.has(selected.id) ? 'Excluded from routing' : 'Tray without cable',
+      line: row ? `${row.current_a.toFixed(1)} A of ${row.rating_a} A · ${row.drop_pct.toFixed(2)} % drop` : banned.has(selected.id) ? 'Excluded from routing'
+        : floor.tray_options[selected.id] ? `New tray · ${usd(floor.tray_options[selected.id].m * floor.tray_usd_m)} when used` : 'Tray without cable',
     }
   }
 
@@ -399,6 +415,10 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
             </g>
           )}
 
+          {/* a tray drawn by hand keeps a blue edge */}
+          {Object.keys(floor.tray_options).filter(k => floor.routes[k]).map(k => (
+            <polyline key={k} data-new-tray={k} className="tag-in" points={line(floor.routes[k])} fill="none" stroke={BLUE} strokeOpacity={0.7} strokeWidth={0.58} />
+          ))}
           {/* cable tray: two rails and rungs, the way a ladder tray is drawn on a layout */}
           {floor.trays.map((pts, i) => (
             <g key={i}>
@@ -464,7 +484,7 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
               strokeWidth={strokeFor(r.size)} strokeDasharray="0.3 0.22" strokeLinejoin="round" style={{ pointerEvents: 'none' }} />
           ))}
           {hover && floor.routes[hover] && (
-            <polyline points={line(floor.routes[hover])} fill="none" stroke={BLUE} strokeOpacity={0.35} strokeWidth={0.5} strokeLinecap="round" strokeLinejoin="round" style={{ pointerEvents: 'none' }} />
+            <polyline points={line(floor.routes[hover])} fill="none" stroke={want && 'cut' in want ? RED : BLUE} strokeOpacity={0.35} strokeWidth={0.5} strokeLinecap="round" strokeLinejoin="round" style={{ pointerEvents: 'none' }} />
           )}
 
           {/* size tags on tray runs */}
@@ -558,7 +578,13 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
               <polyline key={k} data-edge={k} data-pick points={line(floor.routes[k])} fill="none" stroke="transparent" strokeWidth={0.9}
                 className="cursor-pointer" strokeLinejoin="round"
                 onPointerEnter={() => setHover(k)} onPointerLeave={() => setHover(h => (h === k ? null : h))}
-                onClick={e => { e.stopPropagation(); if (!moved.current) onSelect({ kind: row ? 'arc' : 'edge', id: k }) }}
+                onPointerMove={tool === 'erase' ? follow : undefined}
+                onClick={e => {
+                  e.stopPropagation()
+                  if (moved.current) return
+                  if (tool === 'erase' && row) place({ cut: k }, e) // the cable goes; its far end is supplied another way
+                  else onSelect({ kind: row ? 'arc' : 'edge', id: k })
+                }}
                 onDoubleClick={e => { e.stopPropagation(); if (!edit) onToggleBan(a, b) }}>
                 <title>{row ? `${row.ref}: ${row.size_mm2} mm², ${row.current_a.toFixed(1)} A` : `${a} – ${b}${banned.has(k) ? ' (excluded)' : ''}`}</title>
               </polyline>
@@ -570,7 +596,7 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
             const on = aim === u, n = floor.nodes[u], x = n.x, y = Y(n.y), tone = why ? RED : BLUE
             return (
               <g key={u} className="tag-in" {...(why ? { 'data-refused': u } : { 'data-option': u })}>
-                <polyline points={line(floor.routes[edgeKey(u, grab.v)])} fill="none" stroke={tone} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={on && !why ? undefined : '0.3 0.3'}
+                <polyline points={line(floor.routes[edgeKey(u, grab.v)] ?? [[n.x, n.y], [floor.nodes[grab.v].x, floor.nodes[grab.v].y]])} fill="none" stroke={tone} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={on && !why ? undefined : '0.3 0.3'}
                   strokeWidth={on ? 0.34 : 0.14} strokeOpacity={on ? 0.9 : why ? 0.45 : 0.6} style={{ transition: 'stroke-width 120ms ease, stroke-opacity 120ms ease' }} />
                 <circle cx={x} cy={y} r={on ? 0.62 : 0.4} fill={on ? tone : '#fff'} stroke={tone} strokeWidth={0.09} style={{ transition: 'r 120ms ease, fill 120ms ease' }} />
                 {why && <path d={`M ${x - 0.17} ${y - 0.17} l 0.34 0.34 m 0 -0.34 l -0.34 0.34`} stroke={on ? '#fff' : RED} strokeWidth={0.08} strokeLinecap="round" />}
@@ -578,7 +604,13 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
             )
           })}
           {grab && <line ref={band} x1={floor.nodes[grab.v].x} y1={Y(floor.nodes[grab.v].y)} x2={floor.nodes[grab.v].x} y2={Y(floor.nodes[grab.v].y)} opacity={0} stroke={refused ? RED : BLUE} strokeWidth={0.07} strokeDasharray="0.18 0.18" />}
-          {movable.map(id => {
+          {edit && tool === 'tray' && Object.entries(floor.nodes).filter(([, n]) => n.kind === 'waypoint').map(([id, n]) => (
+            <rect key={id} data-junction={id} data-pick x={n.x - 0.32} y={Y(n.y) - 0.32} width={0.64} height={0.64} rx={0.1} fill="#fff" stroke={BLUE} strokeWidth={0.09}
+              className={cn('node-grab', grab?.v === id ? 'cursor-grabbing' : 'cursor-crosshair')} {...dragNode(id, true)}>
+              <title>{`Drag from ${id} to the junction across to draw a tray`}</title>
+            </rect>
+          ))}
+          {tool === 'move' && movable.map(id => {
             const n = floor.nodes[id], load = n.kind === 'room'
             return (
               <circle key={id} data-grab={id} data-pick cx={n.x} cy={Y(n.y)} r={load ? 0.72 : 0.3} fill={load ? 'transparent' : '#fff'} stroke={BLUE} strokeWidth={load ? 0.07 : 0.09}
@@ -650,9 +682,10 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
           ))}
         </div>
         <div ref={ghost} aria-hidden className={cn('num pointer-events-none absolute top-0 left-0 z-20 flex h-7 items-center gap-2 rounded-md border bg-background px-2 text-xs font-medium shadow-lg transition-[opacity,scale,rotate] duration-150 ease-out',
-          nope ? 'border-destructive/40 opacity-100' : carry?.on ? 'scale-105 -rotate-3 opacity-100' : verdict || refused ? 'opacity-100' : 'scale-75 opacity-0', refused && !nope && 'border-destructive/40')} data-testid="drag-preview">
+          nope ? 'border-destructive/40 opacity-100' : carry?.on ? 'scale-105 -rotate-3 opacity-100' : verdict || refused || span ? 'opacity-100' : 'scale-75 opacity-0', refused && !nope && 'border-destructive/40')} data-testid="drag-preview">
           {nope ? <span key={nope.n} className="nope flex items-center gap-1.5 text-destructive"><BanIcon className="size-3.5" />{nope.why}</span> : <>
             {carry && !grab && <><span className="h-1.5 w-4 rounded-full" style={{ background: floor.cables.find(c => c.size_mm2 === carry.size)?.color }} />{carry.size} mm²</>}
+            {span && <>New tray<span className="text-muted-foreground">{span.m} m · {usd(span.m * floor.tray_usd_m)} when used</span></>}
             {refused ? <span className="flex items-center gap-1.5 text-destructive"><BanIcon className="size-3.5" />{refused}</span> : verdict && <>
               <span className="text-muted-foreground">{verdict.delta === 0 ? 'same cost' : `${verdict.delta > 0 ? '+' : '−'}${usd(Math.abs(verdict.delta))}`}</span>
               <span className={verdict.violations ? 'text-destructive' : 'text-ok'}>{verdict.violations ? `${verdict.violations} ${verdict.violations === 1 ? 'violation' : 'violations'}` : 'meets the rules'}</span>
@@ -666,6 +699,12 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
 
       {edit && (
         <div data-chrome data-fade className="absolute top-14 left-3 flex animate-in flex-col gap-px rounded-lg border bg-background p-1 shadow-xs duration-200 fade-in slide-in-from-left-2 @max-xl:top-36">
+          <ToggleGroup type="single" orientation="vertical" size="sm" spacing={0} value={tool} onValueChange={v => { if (v) setTool(v as typeof tool) }} aria-label="Tool">
+            <Tip side="right" label="Move a load or a junction"><ToggleGroupItem value="move" aria-label="Move"><MousePointer2Icon /></ToggleGroupItem></Tip>
+            <Tip side="right" label="Draw a tray between junctions"><ToggleGroupItem value="tray" aria-label="Draw tray"><WaypointsIcon /></ToggleGroupItem></Tip>
+            <Tip side="right" label="Remove a cable"><ToggleGroupItem value="erase" aria-label="Remove cable"><EraserIcon /></ToggleGroupItem></Tip>
+          </ToggleGroup>
+          <Separator className="my-1" />
           <Tip side="right" label="Strict placing: refuse a drop that breaks a rule">
             <Toggle size="sm" aria-label="Strict placing" pressed={edit.strict} onPressedChange={edit.setStrict}><ShieldCheckIcon /></Toggle>
           </Tip>

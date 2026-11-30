@@ -13,10 +13,15 @@ export type Floor = {
   plate: { w: number; d: number }; nodes: Record<string, Node>; edges: [string, string, number][]
   rooms: Record<string, Load>; spaces: Space[]; cables: Cable[]
   walls: Wall[]; doors: Door[]; grid: { x: number[]; y: number[] }; routes: Record<string, Pt[]>; trays: Pt[][]
+  /** What a new tray costs a metre, and each place one could be drawn: its length, and why not where it cannot run. */
+  tray_usd_m: number; tray_options: Record<string, { m: number; why: string | null }>
 }
 /** A run placed by hand that every design must keep, at that size when one is given. */
 export type Pin = [from: string, to: string, size_mm2: number | null]
-export type Rules = { banned_edges: [string, string][]; min_size_mm2: number; vdrop_pct: { lighting: number; power: number }; pinned?: Pin[] }
+export type Rules = { banned_edges: [string, string][]; min_size_mm2: number; vdrop_pct: { lighting: number; power: number }; pinned?: Pin[]
+  /** Trays drawn by hand, each between two tray junctions. */
+  new_trays?: [string, string][]
+}
 export type Objective = 'build' | 'lifetime'
 export type Row = {
   ref: string; from: string; to: string; size_mm2: number; length_m: number; current_a: number; rating_a: number
@@ -29,6 +34,8 @@ export type BomLine = { size_mm2: number; length_m: number; cable_usd: number; i
 export type Solved = {
   status: string; objective: Objective; cost_usd: number; bound_usd: number | null; gap_pct: number | null
   solver_seconds: number; heuristic_cost_usd: number | null; cable_m: number
+  /** What the trays drawn by hand cost: only those a cable is laid on. */
+  tray_usd: number
   verify: { errors: string[]; cost_usd: number; max_vdrop_pct: number; loss_w: number; lifetime_usd: number }
   rows: Row[]; loads: LoadResult[]; bom: BomLine[]; design: { arcs: { from: string; to: string; size_mm2: number }[] }
   trace: TracePoint[]

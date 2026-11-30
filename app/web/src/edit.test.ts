@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Floor, LoadResult, Row } from './api'
-import { feedOptions, refeed, refusal, repair, subtree, type Arc } from './edit'
+import { feedOptions, refeed, refusal, repair, subtree, trayRefusal, withTrays, type Arc } from './edit'
 
 // R feeds A, A feeds B, B feeds the load L. C is a tray node without cable; L could also drop from A.
 const node = (kind: 'riser' | 'waypoint' | 'room') => ({ x: 0, y: 0, kind })
@@ -54,5 +54,20 @@ describe('editing a design by hand', () => {
     expect(runs(repair(cables, 4, rated, load(2)))).toEqual(['A>L:4', 'R>A:4']) // below the smallest size allowed
     expect(repair(cables, 2.5, rated, load(2))).toBeNull()
     expect(repair(cables, 2.5, [row('R', 'A', 6, 30, 2), row('A', 'L', 6, 10, 2)], load(4))).toBeNull() // nothing larger to lay
+  })
+  it('draws a tray only between junctions square to each other, and then routes over it', () => {
+    const at = (x: number, y: number) => ({ x, y, kind: 'waypoint' as const })
+    const f = { ...floor, nodes: { ...floor.nodes, A: at(0, 0), B: at(0, 5), C: at(5, 0), D: at(5, 5), E: at(9, 0), F: at(9, 5) }, routes: {}, trays: [],
+      tray_options: { 'C|D': { m: 5, why: null }, 'E|F': { m: 5, why: 'Blocked by the core: Lifts' } } } as unknown as Floor
+    expect(trayRefusal(f, 'C', 'D')).toBeNull()
+    expect(trayRefusal(f, 'E', 'F')).toBe('Blocked by the core: Lifts')
+    expect(trayRefusal(f, 'A', 'D')).toBe('Trays run square to the grid')
+    expect(trayRefusal(f, 'A', 'B')).toBe('A tray runs there already')
+    expect(trayRefusal(f, 'A', 'L')).toBe('A tray runs between two tray junctions')
+    const drawn = withTrays(f, [['C', 'D'], ['E', 'F']]) // the one the floor has no place for is left out
+    expect(drawn.edges.at(-1)).toEqual(['C', 'D', 5])
+    expect(drawn.routes['C|D']).toEqual([[5, 0], [5, 5]])
+    expect(trayRefusal(drawn, 'C', 'D')).toBe('A tray runs there already')
+    expect(withTrays(f)).toBe(f)
   })
 })

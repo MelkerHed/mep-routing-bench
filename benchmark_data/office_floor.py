@@ -19,6 +19,7 @@ EXTRA_CABLES = [{"size_mm2": 95, "r_ohm_km": 0.193, "amp_a": 232, "cost_usd_m": 
 
 TRAY_Y = (7.5, 16.2)                                      # south and north tray, in the corridor ceiling
 TRAY_X = (3, 8, 12.5, 16.8, 20, 24, 28, 31.2, 36, 40.5, 45)
+TRAY_USD_M = 40.0                                         # a new tray supplied and fixed, per metre: a DEMO figure
 RISER = (19.5, 12.0)                                      # riser cupboard in the west of the core
 
 # name, long name, x, y, w, d (m), loads: (suffix, kind, kW or W/m2 rule)
@@ -178,7 +179,7 @@ def generate() -> dict:
             "id": "office_floor", "name": "Level 3, open-plan office (DEMO)", "riser": "R",
             "plate": {"w": 48, "d": 24}, "nodes": nodes, "edges": edges, "cables": cables,
             "rooms": rooms, "spaces": spaces, "walls": walls, "doors": doors, "grid": GRID, "routes": routes,
-            "trays": trays}
+            "trays": trays, "tray_usd_m": TRAY_USD_M}
 
 
 if __name__ == "__main__":

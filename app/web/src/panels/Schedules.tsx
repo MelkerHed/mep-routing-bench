@@ -146,7 +146,7 @@ export function Schedules({ floor, solution, busy, selected, onSelect, height, o
         </TabsContent>
         <TabsContent value="bom" className={body}>
           {s ? <Sheet cols={bom} rows={s.bom} id={r => String(r.size_mm2)} selected={selected} onSelect={onSelect}
-            foot={['Total', sum(b => b.runs), sum(b => b.length_m).toFixed(1), usd(sum(b => b.cable_usd), 2), usd(sum(b => b.install_usd), 2), usd(s.verify.cost_usd, 2)]} /> : none}
+            foot={[s.tray_usd ? `Total, with ${usd(s.tray_usd)} of new tray` : 'Total', sum(b => b.runs), sum(b => b.length_m).toFixed(1), usd(sum(b => b.cable_usd), 2), usd(sum(b => b.install_usd), 2), usd(s.verify.cost_usd, 2)]} /> : none}
         </TabsContent>
       </Tabs>
     </section>

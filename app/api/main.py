@@ -39,6 +39,8 @@ class Rules(BaseModel):
     vdrop_pct: Limits = Limits()
     # Runs placed by hand that every design must keep: from, to, and the size when that was chosen too.
     pinned: list[tuple[str, str, float | None]] = Field(default_factory=list, max_length=400)
+    # Trays drawn by hand between two tray junctions. One costs its length when a cable is laid on it, else nothing.
+    new_trays: list[tuple[str, str]] = Field(default_factory=list, max_length=12)
 
 
 class SolveRequest(BaseModel):
@@ -53,11 +55,55 @@ class SolveRequest(BaseModel):
 def floor(fid: str) -> dict:
     if fid not in FLOORS:
         raise HTTPException(404, f"unknown floor {fid}")
-    return json.loads(FLOORS[fid].read_text())
+    f = json.loads(FLOORS[fid].read_text())
+    # Where a tray could be drawn across the floor, and why not where it cannot: the app asks nothing else.
+    ways = sorted(n for n, v in f["nodes"].items() if v["kind"] == "waypoint")
+    f["tray_options"] = {f"{a}|{b}": {"m": tray_m(f, a, b), "why": why} for a in ways for b in ways if a < b
+                         for why in [tray_refusal(f, a, b)] if why not in (SQUARE, TAKEN)}
+    return f
+
+
+SQUARE, TAKEN = "Trays run square to the grid", "A tray runs there already"
+
+
+def tray_m(f: dict, a: str, b: str) -> float:
+    return round(abs(f["nodes"][a]["x"] - f["nodes"][b]["x"]) + abs(f["nodes"][a]["y"] - f["nodes"][b]["y"]), 1)
+
+
+def tray_refusal(f: dict, a: str, b: str) -> str | None:
+    """Why a new tray cannot run between two nodes, in words for the person drawing it; None when it can."""
+    n = f["nodes"]
+    if a == b or any(n.get(v, {}).get("kind") != "waypoint" for v in (a, b)):
+        return "A tray runs between two tray junctions"
+    (x0, x1), (y0, y1) = sorted((n[a]["x"], n[b]["x"])), sorted((n[a]["y"], n[b]["y"]))
+    if x0 != x1 and y0 != y1:
+        return SQUARE
+    on = lambda v: x0 <= v["x"] <= x1 and y0 <= v["y"] <= y1
+    if any(frozenset(e[:2]) == {a, b} for e in f["edges"]) or any(on(v) for k, v in n.items() if k not in (a, b) and v["kind"] == "waypoint"):
+        return TAKEN
+    for s in f["spaces"]:  # the walls of the core count: a tray does not run through a shaft or along its face
+        if s["kind"] == "core" and x1 >= s["x"] and x0 <= s["x"] + s["w"] and y1 > s["y"] and y0 < s["y"] + s["d"]:
+            return f"Blocked by the core: {s['name']}"
+    return None
+
+
+def with_trays(f: dict, new: list) -> dict:
+    """The floor with the trays drawn by hand: each a straight run, priced once (extra_usd) when a cable is laid on it."""
+    if not new:
+        return f
+    edges, routes, trays, extra = list(f["edges"]), dict(f["routes"]), list(f["trays"]), {}
+    for a, b in new:
+        why = tray_refusal({**f, "edges": edges}, a, b)
+        if why:
+            raise HTTPException(422, f"No tray from {a} to {b}: {why}")
+        k, m = "|".join(sorted((a, b))), tray_m(f, a, b)
+        routes[k] = [[f["nodes"][a]["x"], f["nodes"][a]["y"]], [f["nodes"][b]["x"], f["nodes"][b]["y"]]]
+        edges.append([a, b, m]); trays.append(routes[k]); extra[k] = round(m * f["tray_usd_m"], 2)
+    return {**f, "edges": edges, "routes": routes, "trays": trays, "extra_usd": extra}
 
 
 def params(req) -> dict:  # a SolveRequest or a CheckRequest: a floor and its rules
-    f = floor(req.floor)
+    f = with_trays(floor(req.floor), req.rules.new_trays)
     known = {frozenset(e[:2]) for e in f["edges"]}
     bad = [e for e in req.rules.banned_edges if frozenset(e) not in known]
     if bad:
@@ -82,9 +128,10 @@ ASKED = {"day": "", "n": 0}
 
 
 def key_of(req: SolveRequest) -> str:
-    """The cache key: the request with its excluded and pinned runs in one order, so one set of rules is solved once."""
+    """The cache key: the request with its excluded, pinned and new runs in one order, so one set of rules is solved once."""
     runs = sorted(tuple(sorted(e)) for e in req.rules.banned_edges)
-    return req.model_copy(update={"rules": req.rules.model_copy(update={"banned_edges": runs, "pinned": sorted(req.rules.pinned)})}).model_dump_json()
+    trays = sorted(tuple(sorted(e)) for e in req.rules.new_trays)
+    return req.model_copy(update={"rules": req.rules.model_copy(update={"banned_edges": runs, "pinned": sorted(req.rules.pinned), "new_trays": trays})}).model_dump_json()
 
 
 def package(p: dict, req, r: dict, h: dict | None, trace: list) -> dict:
@@ -101,13 +148,15 @@ def package(p: dict, req, r: dict, h: dict | None, trace: list) -> dict:
            for L, n in [(sum(x["length_m"] for x in rows if x["size_mm2"] == s), sum(x["size_mm2"] == s for x in rows))]]
     for i, row in enumerate(sorted(rows, key=lambda x: (-x["current_a"], x["from"], x["to"])), 1):
         row["ref"] = f"C{i:02d}"  # heaviest feeder first, the way a cable schedule is read
+    extra = p.get("extra_usd", {})
+    tray = round(sum(extra.get("|".join(sorted((row["from"], row["to"]))), 0.0) for row in rows), 2)
     bound = r.get("bound_usd")
     gap = None if bound is None or not r["cost_usd"] else max(0.0, (r["cost_usd"] - bound) / r["cost_usd"] * 100)
     return {"status": r["status"], "objective": req.objective, "cost_usd": r["cost_usd"], "bound_usd": bound,
             "gap_pct": None if gap is None else round(gap, 3), "solver_seconds": round(r["solver_seconds"], 2),
             "heuristic_cost_usd": h["cost_usd"] if h else None, "verify": check,
             "rows": [{k: (round(v, 3) if isinstance(v, float) else v) for k, v in row.items()} for row in rows],
-            "loads": loads, "bom": bom, "cable_m": round(sum(row["length_m"] for row in rows), 1), "design": r["design"],
+            "loads": loads, "bom": bom, "tray_usd": tray, "cable_m": round(sum(row["length_m"] for row in rows), 1), "design": r["design"],
             "trace": trace}
 
 
@@ -259,12 +308,12 @@ async def post_solve_stream(req: SolveRequest, request: Request) -> StreamingRes
 def post_ifc(req: SolveRequest) -> Response:
     # No feasible design still exports the building and its trays, so the 3D view has something to show.
     design = post_solve(req).get("design") or {"arcs": []}
-    f = floor(req.floor)
+    f = params(req)  # with any tray drawn by hand, so the export shows it
     spaces = [{"name": s["id"], "long_name": s["name"], "rect": (s["x"], s["y"], s["w"], s["d"]),
                "inset": 0.0 if s.get("corridor") else 0.1,
                "props": {"Area_m2": s["area_m2"], "Loads": ", ".join(s["loads"])} if s["loads"] else None}
               for s in f["spaces"]]
-    m = model(params(req), design, spaces, "Level 3", arch=f)
+    m = model(f, design, spaces, "Level 3", arch=f)
     name = f"{req.floor}_{req.objective}.ifc"
     m.header.file_name.name = name
     return Response(m.to_string(), media_type="application/x-step",
@@ -358,7 +407,7 @@ def post_assist(req: AssistRequest) -> dict:
         if ASKED["n"] >= ASSIST_CAP:
             raise HTTPException(429, "The assistant has reached today's limit on this demo. The rules on the left still work.")
         ASKED["n"] += 1
-    f = floor(req.floor)
+    f = with_trays(floor(req.floor), req.rules.new_trays)
     text, runs = brief(f)
     cur = req.rules
     prompt = (f"{text}\n\nCurrent rules:\n" + json.dumps({
@@ -371,7 +420,7 @@ def post_assist(req: AssistRequest) -> dict:
         raise HTTPException(502, f"The assistant did not answer: {e}") from e
     try:
         rules = Rules(banned_edges=[runs[k] for k in dict.fromkeys(out["banned_runs"])], min_size_mm2=out["min_size_mm2"],
-                      vdrop_pct=Limits(lighting=out["lighting_drop_pct"], power=out["power_drop_pct"]))
+                      vdrop_pct=Limits(lighting=out["lighting_drop_pct"], power=out["power_drop_pct"]), new_trays=cur.new_trays)
     except (ValueError, KeyError) as e:
         raise HTTPException(422, f"The assistant proposed rules the solver does not accept: {e}") from e
     return {"rules": rules.model_dump(), "objective": out["objective"], "name": out["name"][:40], "summary": out["summary"][:300],

@@ -481,3 +481,68 @@ test('fits a phone screen without sideways scrolling', async ({ page }) => {
   await page.getByLabel('Describe a change').scrollIntoViewIfNeeded() // the assistant closes the page
   await expect(page.getByLabel('Describe a change')).toBeInViewport()
 })
+
+test('a cable taken out is supplied another way, and a tray drawn by hand becomes a rule the solver prices', async ({ page }) => {
+  await solved(page)
+  await page.getByRole('button', { name: 'Edit' }).click()
+  const at = async (sel: string) => { const b = (await page.locator(sel).first().boundingBox())!; return { x: b.x + b.width / 2, y: b.y + b.height / 2 } }
+  const on = (sel: string) => page.locator(sel).evaluate((el: SVGPolylineElement) => {
+    const q = el.getPointAtLength(el.getTotalLength() / 2), m = el.getScreenCTM()!
+    return { x: q.x * m.a + m.e, y: q.y * m.d + m.f }
+  })
+  const preview = page.getByTestId('drag-preview'), delta = page.getByTestId('edit-delta')
+
+  // Remove: a load with one drop cannot lose it; one with two is supplied from the other, at the checker's price.
+  await page.getByRole('radio', { name: 'Remove cable' }).click()
+  const only = await on('[data-edge^="PRT-P|"]')
+  await page.mouse.move(only.x, only.y); await page.mouse.move(only.x + 1, only.y + 1)
+  await expect(preview).toHaveText(/^No other run can supply PRT-[PL]$/) // its two drops lie side by side
+  const drop = await on('[data-edge^="OP4-P|"]')
+  await page.mouse.move(drop.x, drop.y); await page.mouse.move(drop.x + 1, drop.y + 1)
+  await expect(preview).toContainText(/^\+\$\d+\d+ violations?$/)
+  await page.mouse.click(drop.x + 1, drop.y + 1)
+  await expect(delta).toHaveText(/^\+\$\d+ vs the solver$/)
+  await page.getByRole('button', { name: 'Undo the last edit' }).click()
+  await expect(delta).toHaveText('same as the solver')
+
+  // Draw tray: the core is in the way of one, another is not square, and the one that can be drawn shows its price.
+  await page.getByRole('radio', { name: 'Draw tray' }).click()
+  let from = await at('[data-junction="T0_5"]')
+  await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move(from.x, from.y - 8, { steps: 2 })
+  let to = await at('[data-refused="T1_5"] circle')
+  await page.mouse.move(to.x, to.y, { steps: 8 })
+  await expect(preview).toHaveText('Blocked by the core: WCs')
+  await page.mouse.up()
+  await expect(page.locator('[data-new-tray]')).toHaveCount(0)
+  from = await at('[data-junction="T0_8"]')
+  const skew = await at('[data-junction="T1_9"]')
+  await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move(from.x, from.y - 8, { steps: 2 })
+  await expect(page.locator('html')).toHaveAttribute('data-holding', '')
+  await page.mouse.move(skew.x, skew.y, { steps: 8 })
+  await expect(preview).toHaveText('Trays run square to the grid')
+  to = await at('[data-option="T1_8"] circle')
+  await page.mouse.move(to.x, to.y, { steps: 8 })
+  await expect(preview).toHaveText('New tray8.7 m · $348 when used')
+  await page.mouse.up()
+
+  // It is a scenario of its own. The solver leaves the tray bare, it costs more than the cable it saves, and editing resumes.
+  await expect(scenario(page, 'Base design, new tray')).toHaveAttribute('aria-current', 'true')
+  await expect(rules(page).getByRole('button', { name: /T0_8 – T1_8 · 8\.7 m · \$348/ })).toBeVisible()
+  await expect(page.locator('[data-new-tray="T0_8|T1_8"]')).toHaveCount(1)
+  await expect(delta).toHaveText('same as the solver', { timeout: 30_000 })
+  expect(await page.locator('[data-edge="T0_8|T1_8"] title').textContent()).toBe('T0_8 – T1_8')
+
+  // Used by hand, the tray is paid for: the junction north of it supplied across it.
+  const node = await at('[data-grab="T1_8"]')
+  await page.mouse.move(node.x, node.y); await page.mouse.down(); await page.mouse.move(node.x + 6, node.y + 6, { steps: 2 })
+  to = await at('[data-option="T0_8"] circle')
+  await page.mouse.move(to.x, to.y, { steps: 8 }); await page.mouse.up()
+  await expect(delta).toHaveText(/^\+\$\d+ vs the solver$/)
+  await expect(page.getByTestId('cost-split')).toContainText('New tray$348')
+  expect(await serious(page)).toEqual([])
+
+  // Taken away again in the sidebar, it is off the plan and out of the rules.
+  await rules(page).getByRole('button', { name: 'Remove the tray from T0_8 to T1_8' }).click()
+  await expect(page.locator('[data-new-tray]')).toHaveCount(0)
+  await expect(status(page)).toContainText('Proven optimal', { timeout: 30_000 })
+})

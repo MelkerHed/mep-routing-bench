@@ -3,7 +3,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { toast } from 'sonner'
 import { check, download, getFloor, ifcBytes, solve, solveStream, type Assist, type Floor, type Objective, type Pin, type Rules, type Solution, type Solved, type SolveRequest, type TracePoint } from './api'
 import { edgeKey, feedPath, said, usd, type ColorBy } from './cables'
-import { feedOptions, refeed, refusal, repair, type Arc } from './edit'
+import { feedOptions, refeed, refusal, repair, trayRefusal, withTrays, type Arc } from './edit'
 import { Splitter, useLayout } from './layout'
 import { Plan, type Change, type Edit, type Selection } from './Plan'
 import { Assistant } from './panels/Assistant'
@@ -59,7 +59,7 @@ function SidebarSplitter({ value, onChange }: { value: number; onChange: (v: num
 const headline = (s: Solved) => (s.objective === 'lifetime' ? s.verify.lifetime_usd : s.verify.cost_usd)
 
 export default function App() {
-  const [floor, setFloor] = useState<Floor | null>(null)
+  const [bare, setFloor] = useState<Floor | null>(null) // the floor as built; `floor` below has this scenario's new trays on it
   const [loadError, setLoadError] = useState<string | null>(null)
   const [book, setBook] = useState<Book>(stored)
   const [summaries, setSummaries] = useState<Record<string, Summary>>({})
@@ -92,6 +92,8 @@ export default function App() {
 
   const current = book.list.find(s => s.id === book.active) ?? book.list[0]
   const { rules, objective } = current
+  const floor = useMemo(() => bare && withTrays(bare, rules.new_trays), [bare, rules.new_trays])
+  const resume = useRef(false) // a tray was drawn while editing: back to editing once the solver has used it or not
   const edit = useCallback((f: (s: Scenario) => Scenario) => setBook(b => {
     const id = b.list.some(s => s.id === b.active) ? b.active : b.list[0].id
     return { ...b, list: b.list.map(s => (s.id === id ? f(s) : s)) }
@@ -116,8 +118,10 @@ export default function App() {
         })
         setSolution(full); setSolvedKey(key); setPhase('done')
         setSummaries(m => ({ ...m, [key]: summarize(full) }))
+        if (resume.current) { resume.current = false; if (full.design) setEditing(true) }
       } catch (e) {
         if (ac.signal.aborted) return
+        resume.current = false
         setError(e instanceof Error ? e.message : String(e)); setPhase('done')
       } finally { clearInterval(tick) }
     }, 300)
@@ -178,14 +182,23 @@ export default function App() {
   const byHand = useMemo<Edit | undefined>(() => {
     if (!editing || !floor || !shown || !arcs) return undefined
     const why = (c: Change): string | null => {
+      if ('tray' in c) return trayRefusal(floor, ...c.tray)
       if ('node' in c) return refusal(floor, banned, arcs, c.node, c.from)
-      const a = arcs.find(a => edgeKey(a.from, a.to) === c.run)
-      if (!a) return banned.has(c.run) ? 'That run is excluded' : 'No cable on that run'
+      const k = 'cut' in c ? c.cut : c.run, a = arcs.find(a => edgeKey(a.from, a.to) === k)
+      if (!a) return banned.has(k) ? 'That run is excluded' : 'No cable on that run'
+      if ('cut' in c) return feedOptions(floor, banned, arcs, a.to).length ? null : `No other run can supply ${a.to}`
       if (a.size_mm2 === c.size) return `Already ${c.size} mm²`
       return c.size < rules.min_size_mm2 ? `The smallest cable allowed is ${rules.min_size_mm2} mm²` : null
     }
-    // The design a change leaves; only asked of a change `why` let through.
-    const after = (c: Change) => 'node' in c ? refeed(floor, banned, arcs, c.node, c.from)! : arcs.map(a => (edgeKey(a.from, a.to) === c.run ? { ...a, size_mm2: c.size } : a))
+    // The design a change leaves, back from the checker; only asked of a change `why` let through. A cable taken out
+    // is replaced by the other supply that leaves the fewest violations, then the lowest cost.
+    const after = async (c: Exclude<Change, { tray: unknown }>): Promise<Solved> => {
+      if ('node' in c) return judge(refeed(floor, banned, arcs, c.node, c.from)!)
+      if ('run' in c) return judge(arcs.map(a => (edgeKey(a.from, a.to) === c.run ? { ...a, size_mm2: c.size } : a)))
+      const v = arcs.find(a => edgeKey(a.from, a.to) === c.cut)!.to
+      const tries = await Promise.all(feedOptions(floor, banned, arcs, v).map(u => judge(refeed(floor, banned, arcs, v, u)!)))
+      return tries.reduce((best, r) => ((r.verify.errors.length - best.verify.errors.length || headline(r) - headline(best)) < 0 ? r : best))
+    }
     // Strict placing turns away a change that adds a violation, naming the first rule it would break.
     const breaks = (r: Solved) => {
       if (!strict || r.verify.errors.length <= shown.verify.errors.length) return undefined
@@ -198,17 +211,18 @@ export default function App() {
       apply: async c => {
         const no = why(c)
         if (no) return no
+        if ('tray' in c) { draw(c.tray); return null }
         const n = ++editSeq.current
         try { // an edit by hand goes to the same independent checker as a solver's design and comes back with its schedules
-          const r = await judge(after(c)), refused = breaks(r)
+          const r = await after(c), refused = breaks(r)
           if (refused) return refused
           if (n === editSeq.current) setEdits(e => [...e, r])
           return null
         } catch (e) { return `That edit did not hold: ${e instanceof Error ? e.message : String(e)}` }
       },
       preview: async c => {
-        if (why(c)) return null
-        const r = await judge(after(c))
+        if ('tray' in c || why(c)) return null
+        const r = await after(c)
         return { delta: Math.round(headline(r) - headline(shown)), violations: r.verify.errors.length, refused: breaks(r) } // the cost of this one change, and where it leaves the rules
       },
     }
@@ -243,17 +257,29 @@ export default function App() {
   // The runs placed by hand become a rule, in a scenario of their own beside the one they started from, and the solver
   // optimises the rest around them. A run moved to another supply is pinned as a route, a run only resized at its
   // size; a pin the edits undid is dropped.
-  const solveRest = () => {
-    if (!shown || !solved) return
+  const placedPins = (): Pin[] => {
+    if (!shown || !solved) return rules.pinned ?? []
     const had = new Map(solved.design.arcs.map(a => [a.to, a])), now = new Map(shown.design.arcs.map(a => [a.to, a]))
     const placed: Pin[] = shown.design.arcs.flatMap((a): Pin[] => {
       const was = had.get(a.to)
       return was?.from !== a.from ? [[a.from, a.to, null]] : was.size_mm2 !== a.size_mm2 ? [[a.from, a.to, a.size_mm2]] : []
     })
     const again = new Set(placed.map(p => p[1]))
-    const pins = [...(rules.pinned ?? []).filter(([u, v, s]) => !again.has(v) && now.get(v)?.from === u && (s == null || now.get(v)!.size_mm2 === s)), ...placed]
+    return [...(rules.pinned ?? []).filter(([u, v, s]) => !again.has(v) && now.get(v)?.from === u && (s == null || now.get(v)!.size_mm2 === s)), ...placed]
+  }
+  const solveRest = () => {
+    const pins = placedPins()
     if (rules.pinned?.length) setRules(r => ({ ...r, pinned: pins }))
     else add({ name: `${current.name}, pinned`, rules: { ...rules, pinned: pins }, objective })
+  }
+
+  // A tray drawn by hand is a rule too: the solver may lay cable on it, and pays for it when it does. The first one
+  // makes a scenario of its own; runs already placed by hand stay, pinned.
+  function draw(tray: [string, string]) {
+    const next: Rules = { ...rules, new_trays: [...(rules.new_trays ?? []), tray], ...(edits.length ? { pinned: placedPins() } : {}) }
+    resume.current = true
+    if (rules.new_trays?.length) setRules(() => next)
+    else add({ name: `${current.name}, new tray`.slice(0, 40), rules: next, objective })
   }
 
   const goFull = (on: boolean) => {

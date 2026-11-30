@@ -31,6 +31,7 @@ def verify(p: dict, design: dict) -> dict:
             errors.append(f"{u}->{v}: {s} mm2 below minimum {p['min_size_mm2']}")
         t.add_edge(u, v, length=lengths[key], cable=cables[s])
         cost += lengths[key] * (cables[s]["cost_usd_m"] + p["install_usd_m"])
+        cost += p.get("extra_usd", {}).get("|".join(sorted((u, v))), 0.0)  # a tray built for this run
 
     n_rule_errors = len(errors)
     riser = p["riser"]

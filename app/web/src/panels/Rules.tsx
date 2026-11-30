@@ -1,7 +1,7 @@
 import { RotateCcwIcon, XIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { Floor, Objective, Rules } from '../api'
-import { edgeKey } from '../cables'
+import { edgeKey, usd } from '../cables'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
@@ -123,6 +123,25 @@ export function RulesPanel({ floor, rules, setRules, objective, setObjective, on
                 <Button variant="ghost" size="icon-xs" aria-label={`Unpin ${a} to ${b}`} onClick={() => setRules(r => ({ ...r, pinned: r.pinned?.filter(p => p[1] !== b) }))}><XIcon /></Button>
               </li>
             ))}
+          </ul>
+        </section>
+      )}
+
+      {rules.new_trays && rules.new_trays.length > 0 && (
+        <section className="flex flex-col gap-2">
+          <Heading>New trays</Heading>
+          <ul className="flex flex-col gap-1">
+            {rules.new_trays.map(([a, b]) => {
+              const k = edgeKey(a, b), m = floor.tray_options[k]?.m ?? 0
+              // Taking a tray away takes the rules that name it too, or they would name a run that is not there.
+              const drop = () => setRules(r => ({ ...r, new_trays: r.new_trays?.filter(t => edgeKey(...t) !== k), banned_edges: r.banned_edges.filter(e => edgeKey(...e) !== k), pinned: r.pinned?.filter(p => edgeKey(p[0], p[1]) !== k) }))
+              return (
+                <li key={k} className="flex h-8 items-center justify-between rounded-md border bg-background pr-1 pl-2.5">
+                  <button type="button" className="num flex-1 text-left hover:underline" onClick={() => onPick(k)}>{a} – {b}<span className="text-muted-foreground"> · {m} m · {usd(m * floor.tray_usd_m)}</span></button>
+                  <Button variant="ghost" size="icon-xs" aria-label={`Remove the tray from ${a} to ${b}`} onClick={drop}><XIcon /></Button>
+                </li>
+              )
+            })}
           </ul>
         </section>
       )}

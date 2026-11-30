@@ -116,7 +116,7 @@ export function ResultPanel({ solution, stale, proving, trace, onReplay, baselin
       <section className="flex flex-col gap-1">
         <Heading>{life ? 'Lifetime cost' : 'Build cost'}</Heading>
         <div className="num text-3xl font-semibold tracking-tight" data-testid="headline"><Roll value={headline} /></div>
-        <div className="text-muted-foreground">{life ? 'Build plus 25 years of losses, present value' : 'Cable and installation'}</div>
+        <div className="text-muted-foreground">{life ? 'Build plus 25 years of losses, present value' : solution.tray_usd ? 'Cable, installation and new tray' : 'Cable and installation'}</div>
         {baseline && delta != null && (
           <div className="num" data-testid="delta">
             {delta === 0 ? 'Same as' : <span className="font-medium">{delta > 0 ? '+' : '−'}{usd(Math.abs(delta))}</span>} <span className="text-muted-foreground">{delta === 0 ? '' : 'vs '}{baseline.name}</span>
@@ -125,6 +125,7 @@ export function ResultPanel({ solution, stale, proving, trace, onReplay, baselin
         <CostBar parts={[
           { label: 'Cable', value: sum(b => b.cable_usd), tone: 'bg-foreground' },
           { label: 'Installation', value: sum(b => b.install_usd), tone: 'bg-brand' },
+          ...(solution.tray_usd ? [{ label: 'New tray', value: solution.tray_usd, tone: 'bg-brand/40' }] : []),
           { label: 'Losses, 25 yr', value: v.lifetime_usd - v.cost_usd, tone: 'bg-warn' },
         ]} />
       </section>

@@ -1,4 +1,4 @@
-import type { Floor, LoadResult, Row } from './api'
+import type { Floor, LoadResult, Pt, Row } from './api'
 import { edgeKey } from './cables'
 
 /** Editing a design by hand. Every edit keeps it one tree from the riser to every load, so the checker can always
@@ -47,6 +47,29 @@ export function refusal(floor: Floor, banned: Set<string>, arcs: Arc[], v: strin
   if (banned.has(edgeKey(u, v))) return 'That run is excluded'
   if (!connect(floor, banned, arcs, below, u)) return `No supply can reach ${u}`
   return null
+}
+
+/** Why a tray cannot be drawn from a to b, in words for the person drawing it; null when it can. The server decides
+ *  what blocks one (floor.tray_options) and checks every tray again when it is solved. */
+export function trayRefusal(floor: Floor, a: string, b: string): string | null {
+  const p = floor.nodes[a], q = floor.nodes[b], k = edgeKey(a, b)
+  if (a === b || p.kind !== 'waypoint' || q.kind !== 'waypoint') return 'A tray runs between two tray junctions'
+  if (p.x !== q.x && p.y !== q.y) return 'Trays run square to the grid'
+  const o = floor.tray_options[k]
+  return !o || floor.edges.some(e => edgeKey(e[0], e[1]) === k) ? 'A tray runs there already' : o.why
+}
+
+/** The floor with the trays drawn by hand on it, each a straight run. */
+export function withTrays(floor: Floor, trays: [string, string][] = []): Floor {
+  const add = trays.flatMap(([a, b]) => {
+    const o = floor.tray_options[edgeKey(a, b)], p = floor.nodes[a], q = floor.nodes[b]
+    return o && o.why === null ? [{ a, b, m: o.m, pts: [[p.x, p.y], [q.x, q.y]] as Pt[] }] : []
+  })
+  if (!add.length) return floor
+  return {
+    ...floor, edges: [...floor.edges, ...add.map(t => [t.a, t.b, t.m] as [string, string, number])], trays: [...floor.trays, ...add.map(t => t.pts)],
+    routes: { ...floor.routes, ...Object.fromEntries(add.map(t => [edgeKey(t.a, t.b), t.pts])) },
+  }
 }
 
 /** The nodes that could supply v instead of the one that does: the far end of each allowed run at v that would not

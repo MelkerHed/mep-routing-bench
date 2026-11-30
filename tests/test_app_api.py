@@ -117,7 +117,7 @@ def test_assist_turns_the_answer_into_rules_the_solver_accepts(assistant):
     r = c.post("/api/assist", json={"instruction": "south feeder only, lighting under 2 %"})
     assert r.status_code == 200
     out = r.json()
-    assert out["rules"] == {"banned_edges": [["R", "T1_3"]], "min_size_mm2": 4, "vdrop_pct": {"lighting": 2, "power": 5}, "pinned": []}
+    assert out["rules"] == {"banned_edges": [["R", "T1_3"]], "min_size_mm2": 4, "vdrop_pct": {"lighting": 2, "power": 5}, "pinned": [], "new_trays": []}
     assert out["objective"] == "lifetime" and out["name"] == "South feeder only" and out["cost_usd"] == 0.02
     assert c.post("/api/solve", json={"rules": out["rules"], "proof": False}).json()["verify"]["errors"] == []
     # The model may only name tray runs that exist, and it is shown the instruction and the current rules.
@@ -240,3 +240,22 @@ def test_pinned_runs_are_kept_and_the_rest_is_optimised_around_them(base):
     assert c.post("/api/solve", json={"rules": cut}).json()["design"] is None
     assert c.post("/api/solve", json={"rules": {"pinned": [["R", "XYZ", None]]}}).status_code == 422
     assert c.post("/api/solve", json={"rules": {"pinned": [["R", feeder["to"], 3]]}}).status_code == 422
+
+
+def test_a_tray_drawn_by_hand_is_paid_for_when_a_cable_uses_it_and_refused_where_it_cannot_run(base):
+    tray = [["T0_8", "T1_8"]]  # across the floor east of the core
+    solve = lambda **rules: c.post("/api/solve", json={"rules": rules}).json()
+    assert solve(new_trays=tray)["cost_usd"] == base["cost_usd"]  # dearer than the cable it saves: the solver leaves it bare
+    cut = [["T1_7", "T1_8"], ["T1_9", "T1_10"]]  # the north tray blocked either side of the east bay
+    assert solve(banned_edges=cut)["design"] is None
+    r = solve(banned_edges=cut, new_trays=tray)
+    assert r["status"] == "Optimal" and r["verify"]["errors"] == [] and r["tray_usd"] == 348.0  # 8.7 m at $40
+    assert r["cost_usd"] == r["verify"]["cost_usd"]  # the solver and the independent check price the tray alike
+    assert round(sum(b["cable_usd"] + b["install_usd"] for b in r["bom"]) + r["tray_usd"], 2) == r["cost_usd"]
+    trays = lambda rules: c.post("/api/ifc", json={"rules": rules}).text.count("IFCCABLECARRIERSEGMENT(")
+    assert trays({"banned_edges": cut, "new_trays": tray}) == trays({}) + 1  # the export carries the new tray
+    options = c.get("/api/floors/office_floor").json()["tray_options"]
+    assert options["T0_8|T1_8"] == {"m": 8.7, "why": None} and options["T0_6|T1_6"]["why"] == "Blocked by the core: Lifts"
+    for bad, why in ((["T0_6", "T1_6"], "core"), (["T0_8", "T1_9"], "square"), (["T0_3", "T1_3"], "already"), (["R", "T0_1"], "junctions")):
+        refused = c.post("/api/solve", json={"rules": {"new_trays": [bad]}})
+        assert refused.status_code == 422 and why in refused.json()["detail"]

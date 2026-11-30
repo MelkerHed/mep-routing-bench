@@ -84,7 +84,13 @@ Edit turns the solver's design into one to change by hand: drag a load or a tray
 it from there, or drag a cable size from the palette onto a run. Each edit goes to the same independent checker
 (`POST /api/check`) and comes back with its schedules, so the cost against the solver's design, the losses and any
 overloaded run or missed voltage-drop limit show at once. While a drag is held over a target the checker's verdict on
-it rides on the pointer, before the drop. Fix upsizes only what the checker flagged. Solve the rest pins the runs
+it rides on the pointer, before the drop, and while something is held the rest of the app dims around the plan. A
+place that cannot take it is marked red and says why (a loop, a load, an excluded run); with Strict placing on, a drop
+that would break a rating or a voltage-drop limit is refused with the rule it breaks. Remove takes a cable out and
+supplies its far end from the other run that leaves the fewest violations. Draw tray adds a tray between two junctions
+square to each other and clear of the core (`rules.new_trays`): the solver may lay cable on it and pays $40 a metre for
+it when it does, a DEMO figure, and the checker, the bill of materials and the IFC export carry it. Fix upsizes only
+what the checker flagged. Solve the rest pins the runs
 placed by hand (`rules.pinned`) in a scenario of its own, and the solver proves the optimum around them. Every edit
 keeps the design one tree from the riser to every
 load; Undo steps back, and the 3D view and the IFC export stay on the solver's design. Full screen leaves the drawing

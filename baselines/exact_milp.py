@@ -40,7 +40,8 @@ def solve(p: dict, relax: bool = False, cuts: frozenset = CUTS, objective: str =
     uses it as its first incumbent, so a time-limited run always returns at least that design.
     progress(event) is called while the solver works: {"seconds", "cost_usd", "bound_usd"} about ten times a second,
     plus "design" whenever a cheaper design is found. Returning True from it stops the solve.
-    p["pinned"] (optional) = [from, to, size or None] runs the design must lay, at that size when one is given."""
+    p["pinned"] (optional) = [from, to, size or None] runs the design must lay, at that size when one is given.
+    p["extra_usd"] (optional) = {"a|b": usd} a fixed cost paid once when a cable is laid on that run, e.g. a new tray."""
     banned = {frozenset(e) for e in p["banned_edges"]}
     rooms = p["rooms"]
     sizes = [c for c in p["cables"] if c["size_mm2"] >= p["min_size_mm2"]]
@@ -50,6 +51,7 @@ def solve(p: dict, relax: bool = False, cuts: frozenset = CUTS, objective: str =
     big_m = max(p["vdrop_pct"].values())
     total = sum(demand.values())
     u0 = p["voltage_v"] / math.sqrt(3)
+    extra = p.get("extra_usd", {})
 
     h = highspy.Highs()
     h.setOptionValue("output_flag", False)
@@ -60,7 +62,7 @@ def solve(p: dict, relax: bool = False, cuts: frozenset = CUTS, objective: str =
     for u, v, L in arcs:
         for c in sizes:
             k = (u, v, c["size_mm2"])
-            cost = L * (c["cost_usd_m"] + p["install_usd_m"])
+            cost = L * (c["cost_usd_m"] + p["install_usd_m"]) + extra.get("|".join(sorted((u, v))), 0.0)
             y[k] = h.addVariable(lb=0, ub=1, obj=cost) if relax else h.addBinary(obj=cost)
             cap = min(c["amp_a"], total) if "cap" in cuts else c["amp_a"]
             f[k] = h.addVariable(lb=0, ub=cap)
