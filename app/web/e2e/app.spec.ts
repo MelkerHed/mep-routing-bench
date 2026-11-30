@@ -335,9 +335,13 @@ test('editing by hand: a load moved to another tray and a thinner cable both go 
   const target = await at('[data-option] circle')
   await page.mouse.move(target.x, target.y, { steps: 8 })
   const preview = page.getByTestId('drag-preview') // the checker's word on the move before it is made
+  await expect(page.locator('html')).toHaveAttribute('data-holding', '') // in the hand: the panels and the chrome step back
+  await expect(page.getByRole('button', { name: 'Full screen' })).toHaveCSS('opacity', '1') // (its wrapper fades, checked below)
+  await expect(page.locator('[data-fade]').first()).toHaveCSS('opacity', '0')
   await expect(preview).toHaveText(/^\+\$\d+(meets the rules|\d+ violations?)$/)
   const promised = (await preview.innerText()).match(/\+\$\d+/)![0]
   await page.mouse.up()
+  await expect(page.locator('html')).not.toHaveAttribute('data-holding')
   await expect(page.getByTestId('edit-delta')).toHaveText(`${promised} vs the solver`)
   await expect(page.locator('[data-gone]')).not.toHaveCount(0) // the run it left fades out in red
   await expect(page.getByTestId('delta')).toContainText("vs the solver's design")
@@ -393,6 +397,57 @@ for (const view of ['Plan', '3D model']) {
     expect(await serious(page)).toEqual([])
   })
 }
+
+test('a place that cannot take it says why, and strict placing refuses a drop that breaks a rule', async ({ page }) => {
+  await solved(page)
+  await page.getByRole('button', { name: 'Edit' }).click()
+  const at = async (sel: string) => { const b = (await page.locator(sel).first().boundingBox())!; return { x: b.x + b.width / 2, y: b.y + b.height / 2 } }
+  const preview = page.getByTestId('drag-preview'), delta = page.getByTestId('edit-delta')
+
+  // A junction dragged onto the junction it feeds would be a loop: marked red, said on the pointer, and nothing changes.
+  const node = await at('[data-grab="T0_7"]')
+  await page.mouse.move(node.x, node.y); await page.mouse.down(); await page.mouse.move(node.x + 6, node.y + 6, { steps: 2 })
+  await expect(page.locator('[data-refused="T0_8"]')).toHaveCount(1)
+  const bad = await at('[data-refused="T0_8"] circle')
+  await page.mouse.move(bad.x, bad.y, { steps: 8 })
+  await expect(preview).toHaveText('A loop: T0_8 is fed through T0_7')
+  await page.mouse.up()
+  await expect(preview).toHaveText('A loop: T0_8 is fed through T0_7') // it stays a moment where it was dropped
+  await expect(page.getByRole('status').filter({ hasText: 'A loop: T0_8' })).toHaveCount(1)
+  await expect(delta).toHaveText('same as the solver')
+
+  // A size held over a tray without cable, and the size a cable already has.
+  const size = async (mm: string) => { const b = (await page.getByRole('group', { name: 'Cable sizes' }).getByRole('button', { name: mm, exact: true }).boundingBox())!; return { x: b.x + 10, y: b.y + 10 } }
+  const on = (edge: string) => page.locator(`[data-edge="${edge}"]`).evaluate((el: SVGPolylineElement) => {
+    const q = el.getPointAtLength(el.getTotalLength() / 2), m = el.getScreenCTM()!
+    return { x: q.x * m.a + m.e, y: q.y * m.d + m.f }
+  })
+  const bare = await on('T0_7|T1_7'), feeder = await on('R|T0_3')
+  let chip = await size('16')
+  await page.mouse.move(chip.x, chip.y); await page.mouse.down(); await page.mouse.move(bare.x, bare.y, { steps: 10 })
+  await expect(preview).toHaveText('16 mm²No cable on that run')
+  await page.mouse.up()
+  chip = await size('25')
+  await page.mouse.move(chip.x, chip.y); await page.mouse.down(); await page.mouse.move(feeder.x, feeder.y, { steps: 10 })
+  await expect(preview).toHaveText('25 mm²Already 25 mm²')
+  await page.mouse.up()
+  await expect(delta).toHaveText('same as the solver')
+
+  // Strict placing: the thin cable that was only flagged before is now turned away, with the rule it would break.
+  await page.getByRole('button', { name: 'Strict placing' }).click()
+  chip = await size('2.5')
+  await page.mouse.move(chip.x, chip.y); await page.mouse.down(); await page.mouse.move(feeder.x, feeder.y, { steps: 10 })
+  await expect(preview).toContainText('exceeds 24 A for 2.5 mm²')
+  await page.mouse.up()
+  await expect(preview).toContainText('exceeds 24 A for 2.5 mm²')
+  await expect(delta).toHaveText('same as the solver')
+  await expect(status(page)).toContainText('Edited by hand · meets the rules')
+  // A thicker cable breaks nothing, so strict lets it through.
+  chip = await size('35')
+  await page.mouse.move(chip.x, chip.y); await page.mouse.down(); await page.mouse.move(feeder.x, feeder.y, { steps: 10 }); await page.mouse.up()
+  await expect(delta).toHaveText(/^\+\$\d+ vs the solver$/)
+  expect(await serious(page)).toEqual([])
+})
 
 test('solve the rest keeps a run placed by hand and proves the optimum around it', async ({ page }) => {
   await solved(page)

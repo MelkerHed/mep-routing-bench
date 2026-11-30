@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Floor, LoadResult, Row } from './api'
-import { feedOptions, refeed, repair, subtree, type Arc } from './edit'
+import { feedOptions, refeed, refusal, repair, subtree, type Arc } from './edit'
 
 // R feeds A, A feeds B, B feeds the load L. C is a tray node without cable; L could also drop from A.
 const node = (kind: 'riser' | 'waypoint' | 'room') => ({ x: 0, y: 0, kind })
@@ -22,6 +22,16 @@ describe('editing a design by hand', () => {
     expect(feedOptions(floor, none, arcs, 'B')).toEqual(['C']) // C has no cable yet, but can be supplied from the riser
     expect(feedOptions(floor, none, arcs, 'A')).toEqual([]) // B is fed through A, and L is a load
     expect(feedOptions(floor, none, arcs, 'R')).toEqual([])
+  })
+  it('says why a place cannot supply a node', () => {
+    expect(refusal(floor, none, arcs, 'L', 'A')).toBeNull()
+    expect(refusal(floor, none, arcs, 'L', 'B')).toBe('B supplies it already')
+    expect(refusal(floor, none, arcs, 'A', 'B')).toBe('A loop: B is fed through A')
+    expect(refusal(floor, none, arcs, 'A', 'L')).toBe('A loop: L is fed through A')
+    expect(refusal(floor, none, arcs, 'L', 'C')).toBe('No run between C and L')
+    expect(refusal(floor, new Set(['B|C']), arcs, 'B', 'C')).toBe('That run is excluded')
+    expect(refusal(floor, new Set(['C|R']), arcs, 'B', 'C')).toBe('No supply can reach C')
+    expect(refusal(floor, none, arcs, 'R', 'A')).toBe('R has no cable to move')
   })
   it('moves a load to another tray and removes the run it left empty', () => {
     expect(runs(refeed(floor, none, arcs, 'L', 'A'))).toEqual(['A>L:4', 'R>A:16'])

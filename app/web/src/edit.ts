@@ -35,15 +35,26 @@ function connect(floor: Floor, banned: Set<string>, arcs: Arc[], below: Set<stri
   }
 }
 
+/** Why u cannot supply v instead of the node that does, in words for the person placing it; null when it can. */
+export function refusal(floor: Floor, banned: Set<string>, arcs: Arc[], v: string, u: string): string | null {
+  const now = arcs.find(a => a.to === v)?.from
+  if (now === undefined) return `${v} has no cable to move` // the riser, or a node the design does not use
+  if (u === now) return `${u} supplies it already`
+  if (!floor.edges.some(([a, b]) => (a === v && b === u) || (a === u && b === v))) return `No run between ${u} and ${v}`
+  const below = subtree(arcs, v)
+  if (below.has(u)) return `A loop: ${u} is fed through ${v}`
+  if (floor.nodes[u].kind === 'room') return 'A load cannot supply another'
+  if (banned.has(edgeKey(u, v))) return 'That run is excluded'
+  if (!connect(floor, banned, arcs, below, u)) return `No supply can reach ${u}`
+  return null
+}
+
 /** The nodes that could supply v instead of the one that does: the far end of each allowed run at v that would not
  *  make a loop and can itself be supplied. */
 export function feedOptions(floor: Floor, banned: Set<string>, arcs: Arc[], v: string): string[] {
-  const now = arcs.find(a => a.to === v)?.from
-  if (now === undefined) return [] // the riser, or a node the design does not use
-  const below = subtree(arcs, v)
   return floor.edges.flatMap(([a, b]) => {
     const u = a === v ? b : b === v ? a : null
-    return u && u !== now && !below.has(u) && floor.nodes[u].kind !== 'room' && !banned.has(edgeKey(a, b)) && connect(floor, banned, arcs, below, u) ? [u] : []
+    return u && refusal(floor, banned, arcs, v, u) === null ? [u] : []
   })
 }
 
@@ -51,7 +62,7 @@ export function feedOptions(floor: Floor, banned: Set<string>, arcs: Arc[], v: s
  *  supply u if it had none, and runs left feeding nothing are removed. Null when u cannot supply v. */
 export function refeed(floor: Floor, banned: Set<string>, arcs: Arc[], v: string, u: string): Arc[] | null {
   const old = arcs.find(a => a.to === v)
-  if (!old || !feedOptions(floor, banned, arcs, v).includes(u)) return null
+  if (!old || refusal(floor, banned, arcs, v, u) !== null) return null
   const path = connect(floor, banned, arcs, subtree(arcs, v), u)!, size = old.size_mm2
   let next = [...arcs.filter(a => a !== old), ...path.slice(1).map((n, i) => ({ from: path[i], to: n, size_mm2: size })), { from: u, to: v, size_mm2: size }]
   for (let cut = true; cut;) {

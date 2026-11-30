@@ -1,9 +1,10 @@
-import { ActivityIcon, Grid3x3Icon, MaximizeIcon, MinusIcon, PlusIcon, TagIcon } from 'lucide-react'
+import { ActivityIcon, BanIcon, Grid3x3Icon, MaximizeIcon, MinusIcon, PlusIcon, ShieldCheckIcon, TagIcon } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import type { Door, Floor, Pt, Row, Solved, Space } from './api'
 import { cableColor, edgeKey, feedPath, headroom, nearRating, scaleOf, strokeFor, usd, type ColorBy } from './cables'
 import { Button } from '@/components/ui/button'
+import { Toggle } from '@/components/ui/toggle'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
@@ -12,10 +13,18 @@ export type Selection = { kind: 'load' | 'arc' | 'edge' | 'space'; id: string } 
 /** Editing by hand: the nodes that could supply a node instead, and the two changes the plan can make. */
 /** One change by hand: a node supplied from another, or a run on another size. */
 export type Change = { node: string; from: string } | { run: string; size: number }
+/** The checker's word on a change before it is made. `refused` is set when strict placing would turn it away. */
+export type Verdict = { delta: number; violations: number; refused?: string }
 export type Edit = {
-  options: (node: string) => string[]; refeed: (node: string, from: string) => void; resize: (run: string, size: number) => void
-  /** What the checker would say of the design after a change, before it is made; null when it changes nothing. */
-  preview: (c: Change) => Promise<{ delta: number; violations: number } | null>
+  /** The nodes that could supply a node instead of the one that does. */
+  options: (node: string) => string[]
+  /** Why a change cannot be made, in words for the person making it; null when it can. */
+  why: (c: Change) => string | null
+  /** Makes a change. Resolves to the reason when it was refused, else to null. */
+  apply: (c: Change) => Promise<string | null>
+  preview: (c: Change) => Promise<Verdict | null>
+  /** Strict placing: a change that would break a rule is refused instead of flagged. */
+  strict: boolean; setStrict: (on: boolean) => void
 }
 
 type Props = {
@@ -122,24 +131,56 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
   const moved = useRef(false) // a pan that ends over a cable must not select it
   const measured = useRef({ w: 0, h: 0 }) // the last size the observer saw, to tell a fitted view from a zoomed one
   // Editing by hand. A node is dragged onto another run to be supplied from there; a size is dragged from the palette onto a cable.
-  const [grab, setGrab] = useState<{ v: string; opts: string[] } | null>(null)
+  const [grab, setGrab] = useState<{ v: string; opts: { u: string; why: string | null }[] } | null>(null)
   const [aim, setAim] = useState<string | null>(null) // the supply the drag would take if released now
+  const [held, setHeld] = useState(false) // a node is off its place and in the hand
+  const [nope, setNope] = useState<{ why: string; n: number } | null>(null) // the last drop that was refused, and why
   const [carry, setCarry] = useState<{ size: number; on: boolean } | null>(null)
   const press = useRef({ x: 0, y: 0, size: 0 }), band = useRef<SVGLineElement>(null), ghost = useRef<HTMLDivElement>(null)
   // What letting go now would do, and the checker's word on it once it has answered.
   const want = useMemo<Change | null>(() => (grab && aim ? { node: grab.v, from: aim } : carry?.on && hover ? { run: hover, size: carry.size } : null), [grab, aim, carry, hover])
-  const [seen, setSeen] = useState<{ of: Change; delta: number; violations: number } | null>(null)
+  const [seen, setSeen] = useState<(Verdict & { of: Change }) | null>(null)
+  const no = want && edit ? edit.why(want) : null // a place that cannot take it says so before the drop
   useEffect(() => {
-    if (!want || !edit) return
+    if (!want || !edit || edit.why(want)) return
     let live = true
     edit.preview(want).then(r => { if (live) setSeen(r && { of: want, ...r }) }, () => {}) // a failed preview says nothing; the drop reports it
     return () => { live = false }
   }, [want, edit])
   const verdict = want && seen?.of === want ? seen : null
-  const follow = (e: { clientX: number; clientY: number }) => {
-    const box = host.current!.getBoundingClientRect()
-    if (ghost.current) ghost.current.style.translate = `${e.clientX - box.left - 30}px ${e.clientY - box.top - 36}px`
+  const refused = no ?? verdict?.refused ?? null
+  const hand = useRef({ x: 0, y: 0 })
+  /** Keeps the tag by the hand and inside the sheet, whatever it has come to say. */
+  const settle = () => {
+    const g = ghost.current, box = host.current
+    if (g && box) g.style.translate = `${Math.max(8, Math.min(box.clientWidth - g.offsetWidth - 8, hand.current.x - 30))}px ${Math.max(8, hand.current.y - 36)}px`
   }
+  useLayoutEffect(settle)
+  const follow = (e: { clientX: number; clientY: number }) => {
+    const box = host.current!.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top
+    hand.current = { x, y }; settle()
+    host.current!.style.setProperty('--px', `${x}px`); host.current!.style.setProperty('--py', `${y}px`) // the spotlight
+  }
+  useEffect(() => {
+    if (!nope) return
+    const t = setTimeout(() => setNope(null), 2400)
+    return () => clearTimeout(t)
+  }, [nope])
+  /** Lets go of a change where the pointer is. A refusal stays there for a moment, in red; without a pointer it is a toast. */
+  const place = (c: Change, at?: { clientX: number; clientY: number }) => {
+    const say = (why: string | null) => { if (!why) return; if (at) { follow(at); setNope(p => ({ why, n: (p?.n ?? 0) + 1 })) } else toast(why) }
+    const why = edit!.why(c)
+    if (why) say(why)
+    else void edit!.apply(c).then(say)
+  }
+  // While something is in the hand the rest of the app steps back (index.css, [data-holding]).
+  const holding = held || !!carry?.on
+  useEffect(() => {
+    const el = document.documentElement
+    if (holding) el.dataset.holding = ''
+    else delete el.dataset.holding
+    return () => { delete el.dataset.holding }
+  }, [holding])
 
   const Y = (y: number) => d - y // sheet y grows down, north is up
   const fitK = useCallback((s: { w: number; h: number }) =>
@@ -205,15 +246,16 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
   const peak = useMemo(() => Math.max(1, ...(rows ?? []).map(r => r.current_a)), [rows])
   const tint = (r: Row) => cableColor(colorBy, r, floor.cables, scale)
   // Only a node with somewhere else to be supplied from gets a handle.
-  const movable = useMemo(() => (edit && rows ? rows.map(r => [r.to, edit.options(r.to)] as const).filter(([, o]) => o.length > 0) : []), [edit, rows])
+  const movable = useMemo(() => (edit && rows ? rows.map(r => r.to).filter(v => edit.options(v).length > 0) : []), [edit, rows])
   const picked = !rows || !selected ? undefined : selected.kind === 'arc' ? used.get(selected.id) : selected.kind === 'load' ? rows.find(r => r.to === selected.id) : undefined
   const focus = useMemo(() => {
+    if (rows && held && grab) return feedPath(rows, grab.v) // in the hand: only its own way back to the riser stays lit
     if (!rows || !selected) return null
     if (selected.kind === 'load') return feedPath(rows, selected.id)
     if (selected.kind === 'space') return new Set((floor.spaces.find(s => s.id === selected.id)?.loads ?? []).flatMap(l => [...feedPath(rows, l)]))
     const row = used.get(selected.id)
     return row ? feedPath(rows, row.to) : null
-  }, [rows, selected, used, floor])
+  }, [rows, selected, used, floor, held, grab])
 
   const vb = { x: view.cx - size.w / 2 / (view.k || 1), y: view.cy - size.h / 2 / (view.k || 1), w: size.w / (view.k || 1), h: size.h / (view.k || 1) }
   const room = over ? floor.spaces.find(x => x.id === over) : undefined
@@ -233,18 +275,22 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
 
   const far = (e: { clientX: number; clientY: number }) => Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > 4
   /** Pointer handlers that let a node be dragged onto another supply. The nearest candidate run within reach is the aim. */
-  const dragNode = (id: string, opts: string[]) => ({
+  const dragNode = (id: string) => ({
     onPointerDown: (e: React.PointerEvent<SVGElement>) => {
       if (e.button !== 0) return
       e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId)
       moved.current = false; press.current = { x: e.clientX, y: e.clientY, size: 0 }
-      setGrab({ v: id, opts }); setAim(null)
+      // Every tray node beside it is a place to try: the ones that cannot supply it say why.
+      const now = rows?.find(r => r.to === id)?.from
+      const opts = floor.edges.flatMap(([a, b]) => { const u = a === id ? b : b === id ? a : null; return u && u !== now && floor.nodes[u].kind !== 'room' ? [{ u, why: edit!.why({ node: id, from: u }) }] : [] })
+      setGrab({ v: id, opts }); setAim(null); setNope(null)
     },
     onPointerMove: (e: React.PointerEvent<SVGElement>) => {
       if (grab?.v !== id || !(moved.current ||= far(e))) return
+      if (!held) setHeld(true)
       const box = host.current!.getBoundingClientRect(), x = vb.x + (e.clientX - box.left) / view.k, y = d - (vb.y + (e.clientY - box.top) / view.k)
       let best: string | null = null, least = Infinity
-      if (Math.hypot(x - floor.nodes[id].x, y - floor.nodes[id].y) > 0.8) for (const u of opts) {
+      if (Math.hypot(x - floor.nodes[id].x, y - floor.nodes[id].y) > 0.8) for (const { u } of grab.opts) {
         const off = distTo(floor.routes[edgeKey(u, id)], x, y), score = off + 0.2 * Math.hypot(x - floor.nodes[u].x, y - floor.nodes[u].y)
         if (off < 2.5 && score < least) { best = u; least = score }
       }
@@ -253,13 +299,11 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
       if (b) { b.setAttribute('x2', String(to.x)); b.setAttribute('y2', String(Y(to.y))); b.setAttribute('opacity', '1') }
       follow(e); setAim(best)
     },
-    onPointerUp: () => { if (grab?.v === id && aim && moved.current) edit?.refeed(id, aim); setGrab(null); setAim(null) },
-    onPointerCancel: () => { setGrab(null); setAim(null) },
+    onPointerUp: (e: React.PointerEvent<SVGElement>) => { if (grab?.v === id && aim && moved.current) place({ node: id, from: aim }, e); setGrab(null); setAim(null); setHeld(false) },
+    onPointerCancel: () => { setGrab(null); setAim(null); setHeld(false) },
   })
-  const runAt = (e: { clientX: number; clientY: number }) => {
-    const k = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-edge]')?.getAttribute('data-edge')
-    return k && used.has(k) ? k : null
-  }
+  /** The run under the pointer, with or without cable: a size held over a bare tray is told so. */
+  const runAt = (e: { clientX: number; clientY: number }) => document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-edge]')?.getAttribute('data-edge') ?? null
 
   // Callout for the selection: what it is and the two numbers an engineer checks first.
   let callout: { x: number; y: number; title: string; line: string } | null = null
@@ -522,22 +566,23 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
           })}
 
           {/* editing: the runs a grabbed node could be supplied from, the line to the pointer, and the handles */}
-          {grab?.opts.map(u => {
-            const on = aim === u, n = floor.nodes[u]
+          {grab?.opts.map(({ u, why }) => {
+            const on = aim === u, n = floor.nodes[u], x = n.x, y = Y(n.y), tone = why ? RED : BLUE
             return (
-              <g key={u} className="tag-in" data-option={u}>
-                <polyline points={line(floor.routes[edgeKey(u, grab.v)])} fill="none" stroke={BLUE} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={on ? undefined : '0.3 0.3'}
-                  strokeWidth={on ? 0.34 : 0.14} strokeOpacity={on ? 0.9 : 0.6} style={{ transition: 'stroke-width 120ms ease, stroke-opacity 120ms ease' }} />
-                <circle cx={n.x} cy={Y(n.y)} r={on ? 0.62 : 0.4} fill={on ? BLUE : '#fff'} stroke={BLUE} strokeWidth={0.09} style={{ transition: 'r 120ms ease, fill 120ms ease' }} />
+              <g key={u} className="tag-in" {...(why ? { 'data-refused': u } : { 'data-option': u })}>
+                <polyline points={line(floor.routes[edgeKey(u, grab.v)])} fill="none" stroke={tone} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={on && !why ? undefined : '0.3 0.3'}
+                  strokeWidth={on ? 0.34 : 0.14} strokeOpacity={on ? 0.9 : why ? 0.45 : 0.6} style={{ transition: 'stroke-width 120ms ease, stroke-opacity 120ms ease' }} />
+                <circle cx={x} cy={y} r={on ? 0.62 : 0.4} fill={on ? tone : '#fff'} stroke={tone} strokeWidth={0.09} style={{ transition: 'r 120ms ease, fill 120ms ease' }} />
+                {why && <path d={`M ${x - 0.17} ${y - 0.17} l 0.34 0.34 m 0 -0.34 l -0.34 0.34`} stroke={on ? '#fff' : RED} strokeWidth={0.08} strokeLinecap="round" />}
               </g>
             )
           })}
-          {grab && <line ref={band} x1={floor.nodes[grab.v].x} y1={Y(floor.nodes[grab.v].y)} x2={floor.nodes[grab.v].x} y2={Y(floor.nodes[grab.v].y)} opacity={0} stroke={BLUE} strokeWidth={0.07} strokeDasharray="0.18 0.18" />}
-          {movable.map(([id, opts]) => {
+          {grab && <line ref={band} x1={floor.nodes[grab.v].x} y1={Y(floor.nodes[grab.v].y)} x2={floor.nodes[grab.v].x} y2={Y(floor.nodes[grab.v].y)} opacity={0} stroke={refused ? RED : BLUE} strokeWidth={0.07} strokeDasharray="0.18 0.18" />}
+          {movable.map(id => {
             const n = floor.nodes[id], load = n.kind === 'room'
             return (
               <circle key={id} data-grab={id} data-pick cx={n.x} cy={Y(n.y)} r={load ? 0.72 : 0.3} fill={load ? 'transparent' : '#fff'} stroke={BLUE} strokeWidth={load ? 0.07 : 0.09}
-                strokeDasharray={load ? '0.16 0.14' : undefined} className={cn('node-grab', grab?.v === id ? 'cursor-grabbing' : 'cursor-grab')} {...dragNode(id, opts)}
+                strokeDasharray={load ? '0.16 0.14' : undefined} className={cn('node-grab', grab?.v === id ? 'cursor-grabbing' : 'cursor-grab')} {...dragNode(id)}
                 onClick={e => { e.stopPropagation(); if (!moved.current) onSelect(load ? { kind: 'load', id } : { kind: 'arc', id: feedOf.get(id)! }) }}>
                 <title>{`Drag ${id} onto another run to supply it from there`}</title>
               </circle>
@@ -576,7 +621,7 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
       )}
 
       {edit && <>
-        <div data-chrome role="group" aria-label="Cable sizes" className="absolute top-14 right-3 flex animate-in flex-col gap-px @max-xl:top-36 rounded-lg border bg-background p-1 text-xs shadow-xs duration-200 fade-in slide-in-from-right-2">
+        <div data-chrome data-fade={held ? '' : undefined} role="group" aria-label="Cable sizes" className="absolute top-14 right-3 flex animate-in flex-col gap-px @max-xl:top-36 rounded-lg border bg-background p-1 text-xs shadow-xs duration-200 fade-in slide-in-from-right-2">
           <span className="px-1.5 pb-0.5 text-muted-foreground">mm²</span>
           {floor.cables.map(c => (
             <Tip key={c.size_mm2} side="left" label={`${c.amp_a} A · ${usd(c.cost_usd_m, 2)} a metre`}>
@@ -585,18 +630,18 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
                 onPointerMove={e => {
                   if (press.current.size !== c.size_mm2 || !(moved.current ||= far(e))) return
                   follow(e)
-                  if (!carry?.on || carry.size !== c.size_mm2) setCarry({ size: c.size_mm2, on: true })
+                  if (!carry?.on || carry.size !== c.size_mm2) { setCarry({ size: c.size_mm2, on: true }); setNope(null) }
                   setHover(runAt(e))
                 }}
                 onPointerUp={e => {
                   const k = runAt(e)
-                  if (carry?.on && k) edit.resize(k, c.size_mm2)
+                  if (carry?.on && k) place({ run: k, size: c.size_mm2 }, e)
                   press.current.size = 0; setCarry(g => g && { ...g, on: false }); setHover(null)
                 }}
                 onPointerCancel={() => { press.current.size = 0; setCarry(g => g && { ...g, on: false }); setHover(null) }}
                 onClick={() => {
                   if (moved.current) return
-                  if (picked) edit.resize(edgeKey(picked.from, picked.to), c.size_mm2)
+                  if (picked) place({ run: edgeKey(picked.from, picked.to), size: c.size_mm2 })
                   else toast('Pick a cable first, or drag a size onto one')
                 }}>
                 <span className="h-1.5 w-4 rounded-full" style={{ background: c.color }} />{c.size_mm2}
@@ -605,16 +650,29 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
           ))}
         </div>
         <div ref={ghost} aria-hidden className={cn('num pointer-events-none absolute top-0 left-0 z-20 flex h-7 items-center gap-2 rounded-md border bg-background px-2 text-xs font-medium shadow-lg transition-[opacity,scale,rotate] duration-150 ease-out',
-          carry?.on ? 'scale-105 -rotate-3 opacity-100' : verdict ? 'opacity-100' : 'scale-75 opacity-0')} data-testid="drag-preview">
-          {carry && !grab && <><span className="h-1.5 w-4 rounded-full" style={{ background: floor.cables.find(c => c.size_mm2 === carry.size)?.color }} />{carry.size} mm²</>}
-          {verdict && <>
-            <span className="text-muted-foreground">{verdict.delta === 0 ? 'same cost' : `${verdict.delta > 0 ? '+' : '−'}${usd(Math.abs(verdict.delta))}`}</span>
-            <span className={verdict.violations ? 'text-destructive' : 'text-ok'}>{verdict.violations ? `${verdict.violations} ${verdict.violations === 1 ? 'violation' : 'violations'}` : 'meets the rules'}</span>
+          nope ? 'border-destructive/40 opacity-100' : carry?.on ? 'scale-105 -rotate-3 opacity-100' : verdict || refused ? 'opacity-100' : 'scale-75 opacity-0', refused && !nope && 'border-destructive/40')} data-testid="drag-preview">
+          {nope ? <span key={nope.n} className="nope flex items-center gap-1.5 text-destructive"><BanIcon className="size-3.5" />{nope.why}</span> : <>
+            {carry && !grab && <><span className="h-1.5 w-4 rounded-full" style={{ background: floor.cables.find(c => c.size_mm2 === carry.size)?.color }} />{carry.size} mm²</>}
+            {refused ? <span className="flex items-center gap-1.5 text-destructive"><BanIcon className="size-3.5" />{refused}</span> : verdict && <>
+              <span className="text-muted-foreground">{verdict.delta === 0 ? 'same cost' : `${verdict.delta > 0 ? '+' : '−'}${usd(Math.abs(verdict.delta))}`}</span>
+              <span className={verdict.violations ? 'text-destructive' : 'text-ok'}>{verdict.violations ? `${verdict.violations} ${verdict.violations === 1 ? 'violation' : 'violations'}` : 'meets the rules'}</span>
+            </>}
           </>}
         </div>
+        <span role="status" className="sr-only">{nope?.why}</span>
       </>}
 
-      <div data-chrome className="absolute top-3 right-3 flex items-center gap-2 @max-xl:top-14">
+      <div aria-hidden className="spot pointer-events-none absolute inset-0" />
+
+      {edit && (
+        <div data-chrome data-fade className="absolute top-14 left-3 flex animate-in flex-col gap-px rounded-lg border bg-background p-1 shadow-xs duration-200 fade-in slide-in-from-left-2 @max-xl:top-36">
+          <Tip side="right" label="Strict placing: refuse a drop that breaks a rule">
+            <Toggle size="sm" aria-label="Strict placing" pressed={edit.strict} onPressedChange={edit.setStrict}><ShieldCheckIcon /></Toggle>
+          </Tip>
+        </div>
+      )}
+
+      <div data-chrome data-fade className="absolute top-3 right-3 flex items-center gap-2 @max-xl:top-14">
         <ToggleGroup type="multiple" variant="outline" size="sm" spacing={0} value={layers} onValueChange={setLayers} className="bg-background shadow-xs" aria-label="Drawing layers">
           <Tip label="Grid and dimensions"><ToggleGroupItem value="grid" aria-label="Grid and dimensions"><Grid3x3Icon /></ToggleGroupItem></Tip>
           <Tip label="Cable size tags"><ToggleGroupItem value="tags" aria-label="Cable size tags"><TagIcon /></ToggleGroupItem></Tip>
@@ -639,7 +697,7 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
   )
 }
 
-function Tip({ label, keys, side = 'bottom', children }: { label: string; keys?: string; side?: 'bottom' | 'left'; children: React.ReactElement }) {
+function Tip({ label, keys, side = 'bottom', children }: { label: string; keys?: string; side?: 'bottom' | 'left' | 'right'; children: React.ReactElement }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>{children}</TooltipTrigger>

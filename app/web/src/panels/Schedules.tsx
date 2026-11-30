@@ -122,7 +122,7 @@ export function Schedules({ floor, solution, busy, selected, onSelect, height, o
     ? <div className="flex flex-col gap-2 p-3" aria-busy>{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-5 w-full" />)}</div>
     : <p className="p-3 text-muted-foreground">No design to schedule.</p>
   return (
-    <div className="relative shrink-0" inert={away}>
+    <div data-dim className="relative shrink-0" inert={away}>
     {open && !away && <Splitter pane="bottom" label="Resize the schedules" value={height} onChange={onHeight} className="top-0" />}
     <section aria-label="Schedules" style={{ '--pane': `${height}px` } as React.CSSProperties}
       className={cn('overflow-hidden border-t bg-background transition-[height] duration-200 ease-out', away ? 'h-0 border-t-0' : open ? 'h-80 lg:h-(--pane) lg:max-h-[calc(100svh-12rem)]' : 'h-10')}>

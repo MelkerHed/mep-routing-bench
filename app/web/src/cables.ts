@@ -31,6 +31,9 @@ export function feedPath(rows: Row[], node: string): Set<string> {
   return path
 }
 
+/** A checker's message as the app shows it. */
+export const said = (e: string) => e.replace('->', ' → ').replace('mm2', 'mm²')
+
 /** RFC 4180 CSV: quotes a cell only when it needs it. */
 export function toCsv(head: string[], rows: (string | number)[][]): string {
   const cell = (v: string | number) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v))

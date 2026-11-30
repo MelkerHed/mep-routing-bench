@@ -24,7 +24,7 @@ export function Legend({ floor, solution, colorBy, onColorBy, open, onOpen, clas
     ? `linear-gradient(to right, ${sizes.map((c, i) => `${c} ${(i / sizes.length) * 100}% ${((i + 1) / sizes.length) * 100}%`).join(', ')})`
     : `linear-gradient(to right, ${RAMP[colorBy].map(([p, c]) => `${c} ${p * 100}%`).join(', ')})`
   return (
-    <div data-chrome className={cn('absolute bottom-3 left-3 z-10 text-xs', className)}>
+    <div data-chrome data-fade className={cn('absolute bottom-3 left-3 z-10 text-xs', className)}>
       <div id="legend" inert={!open}
         className={cn('absolute bottom-full left-0 mb-2 flex w-44 origin-bottom-left flex-col gap-1.5 rounded-lg border bg-background p-1.5 shadow-md transition-[opacity,scale,translate] duration-200 ease-out',
           !open && 'pointer-events-none translate-y-1.5 scale-95 opacity-0')}>

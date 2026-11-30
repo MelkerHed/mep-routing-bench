@@ -27,6 +27,17 @@ body { font-feature-settings: "cv11", "ss01", "ss03"; -webkit-font-smoothing: an
 .cable-gone { animation: cable-gone 1500ms ease-in forwards; }
 @keyframes cable-gone { from { opacity: 0.9; } 55% { opacity: 0.75; } to { opacity: 0; } }
 /* Editing by hand: a handle thickens under the pointer. */
+/* Holding something over the drawing: everything else steps back until it is placed, and a soft light follows the hand.
+   The transition sits in the base layer so an element's own transition utilities still win. */
+@layer base { [data-slot="sidebar-inner"], [data-dim], [data-fade], .spot { transition: opacity 200ms ease, filter 200ms ease; } }
+[data-holding] :is([data-slot="sidebar-inner"], [data-dim]) { opacity: 0.35; filter: saturate(0.3); }
+[data-holding] [data-fade] { opacity: 0; }
+.spot { opacity: 0; background: radial-gradient(circle 24rem at var(--px, 50%) var(--py, 50%), transparent 30%, rgb(15 23 42 / 0.14)); }
+[data-holding] .spot { opacity: 1; }
+/* A drop the tool refused: its reason shakes its head once. */
+.nope { animation: nope 320ms ease-in-out; }
+@keyframes nope { 20% { translate: -4px 0; } 45% { translate: 4px 0; } 70% { translate: -2px 0; } 90% { translate: 1px 0; } }
+
 .node-grab { transition: stroke-width 120ms ease; }
 .node-grab:hover { stroke-width: 0.17; }
 /* A ring that keeps widening from anything within 10 % of a limit. */

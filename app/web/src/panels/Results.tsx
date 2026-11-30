@@ -1,7 +1,8 @@
 import { BanIcon, CheckIcon, CircleCheckIcon, PlayIcon, TriangleAlertIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { Floor, Solved, TracePoint } from '../api'
-import { edgeKey, headroom, sizeColor, usd } from '../cables'
+import { toast } from 'sonner'
+import { edgeKey, headroom, said, sizeColor, usd } from '../cables'
 import { convergence } from '../convergence'
 import type { Edit, Selection } from '../Plan'
 import { Fact, Heading } from './Rules'
@@ -144,7 +145,7 @@ export function ResultPanel({ solution, stale, proving, trace, onReplay, baselin
           </div>
           {v.errors.length > 0 && (
             <ul className="num flex flex-col gap-1 text-xs text-destructive" data-testid="violations">
-              {v.errors.map(e => <li key={e}>{e.replace('->', ' → ').replace('mm2', 'mm²')}</li>)}
+              {v.errors.map(e => <li key={e}>{said(e)}</li>)}
             </ul>
           )}
         </section>
@@ -178,7 +179,7 @@ function Supply({ edit, node }: { edit: Edit; node: string }) {
   return (
     <div role="group" aria-label={`Supply ${node} from`} className="mt-2 flex flex-wrap items-center gap-1.5">
       <span className="text-muted-foreground">Supply from</span>
-      {opts.map(u => <Button key={u} variant="outline" size="xs" className="num" onClick={() => edit.refeed(node, u)}>{u}</Button>)}
+      {opts.map(u => <Button key={u} variant="outline" size="xs" className="num" onClick={() => void edit.apply({ node, from: u }).then(why => { if (why) toast(why) })}>{u}</Button>)}
     </div>
   )
 }

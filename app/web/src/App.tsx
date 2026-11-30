@@ -2,8 +2,8 @@ import { CircleAlertIcon, DownloadIcon, LockIcon, Maximize2Icon, Minimize2Icon, 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { check, download, getFloor, ifcBytes, solve, solveStream, type Assist, type Floor, type Objective, type Pin, type Rules, type Solution, type Solved, type SolveRequest, type TracePoint } from './api'
-import { edgeKey, feedPath, usd, type ColorBy } from './cables'
-import { feedOptions, refeed, repair, type Arc } from './edit'
+import { edgeKey, feedPath, said, usd, type ColorBy } from './cables'
+import { feedOptions, refeed, refusal, repair, type Arc } from './edit'
 import { Splitter, useLayout } from './layout'
 import { Plan, type Change, type Edit, type Selection } from './Plan'
 import { Assistant } from './panels/Assistant'
@@ -165,7 +165,6 @@ export default function App() {
     return row ? feedPath(solved.rows, row.to) : null
   }, [selected, solved, floor])
 
-  // An edit by hand goes to the same independent checker as a solver's design and comes back with its schedules.
   // Checks already asked for under these rules, so the preview while dragging and the drop it leads to are one request.
   const judged = useMemo(() => new Map<string, Promise<Solved>>(), [rules, objective])
   const judge = useCallback((arcs: Arc[]) => {
@@ -174,32 +173,46 @@ export default function App() {
     if (!r) { r = check({ floor: FLOOR, rules, objective, arcs }); judged.set(k, r); r.catch(() => judged.delete(k)) }
     return r
   }, [judged, rules, objective])
-  const applyEdit = useCallback(async (arcs: Arc[]) => {
-    const n = ++editSeq.current
-    try {
-      const r = await judge(arcs)
-      if (n === editSeq.current) setEdits(e => [...e, r])
-    } catch (e) { toast.error('That edit did not hold', { description: e instanceof Error ? e.message : String(e) }) }
-  }, [judge])
+  const [strict, setStrict] = useState(false)
   const arcs = shown?.design.arcs
   const byHand = useMemo<Edit | undefined>(() => {
     if (!editing || !floor || !shown || !arcs) return undefined
-    // The design a change would leave, or null when it changes nothing or cannot be done.
-    const after = (c: Change) => 'node' in c ? refeed(floor, banned, arcs, c.node, c.from)
-      : arcs.some(a => edgeKey(a.from, a.to) === c.run && a.size_mm2 !== c.size) ? arcs.map(a => (edgeKey(a.from, a.to) === c.run ? { ...a, size_mm2: c.size } : a)) : null
-    const apply = (c: Change) => { const next = after(c); if (next) void applyEdit(next) }
+    const why = (c: Change): string | null => {
+      if ('node' in c) return refusal(floor, banned, arcs, c.node, c.from)
+      const a = arcs.find(a => edgeKey(a.from, a.to) === c.run)
+      if (!a) return banned.has(c.run) ? 'That run is excluded' : 'No cable on that run'
+      if (a.size_mm2 === c.size) return `Already ${c.size} mm²`
+      return c.size < rules.min_size_mm2 ? `The smallest cable allowed is ${rules.min_size_mm2} mm²` : null
+    }
+    // The design a change leaves; only asked of a change `why` let through.
+    const after = (c: Change) => 'node' in c ? refeed(floor, banned, arcs, c.node, c.from)! : arcs.map(a => (edgeKey(a.from, a.to) === c.run ? { ...a, size_mm2: c.size } : a))
+    // Strict placing turns away a change that adds a violation, naming the first rule it would break.
+    const breaks = (r: Solved) => {
+      if (!strict || r.verify.errors.length <= shown.verify.errors.length) return undefined
+      const had = new Set(shown.verify.errors), fresh = r.verify.errors.filter(e => !had.has(e))
+      return said(fresh[0] ?? r.verify.errors[0]) + (fresh.length > 1 ? `, and ${fresh.length - 1} more` : '')
+    }
     return {
       options: v => feedOptions(floor, banned, arcs, v),
-      refeed: (node, from) => apply({ node, from }),
-      resize: (run, size) => apply({ run, size }),
+      why, strict, setStrict,
+      apply: async c => {
+        const no = why(c)
+        if (no) return no
+        const n = ++editSeq.current
+        try { // an edit by hand goes to the same independent checker as a solver's design and comes back with its schedules
+          const r = await judge(after(c)), refused = breaks(r)
+          if (refused) return refused
+          if (n === editSeq.current) setEdits(e => [...e, r])
+          return null
+        } catch (e) { return `That edit did not hold: ${e instanceof Error ? e.message : String(e)}` }
+      },
       preview: async c => {
-        const next = after(c)
-        if (!next) return null
-        const r = await judge(next)
-        return { delta: Math.round(headline(r) - headline(shown)), violations: r.verify.errors.length } // the cost of this one change, and where it leaves the rules
+        if (why(c)) return null
+        const r = await judge(after(c))
+        return { delta: Math.round(headline(r) - headline(shown)), violations: r.verify.errors.length, refused: breaks(r) } // the cost of this one change, and where it leaves the rules
       },
     }
-  }, [editing, floor, shown, arcs, banned, applyEdit, judge])
+  }, [editing, floor, shown, arcs, banned, judge, strict, rules.min_size_mm2])
   const undo = useCallback(() => { editSeq.current++; setEdits(e => e.slice(0, -1)) }, [])
   // Upsizes what the checker flagged and nothing else, a round at a time until it passes; the whole fix is one step to undo.
   const [fixing, setFixing] = useState(false)
@@ -314,7 +327,7 @@ export default function App() {
         setRules={setRules} setObjective={setObjective} onAllow={toggleBan} onPick={id => setSelected({ kind: 'edge', id })} />
       <SidebarInset className="min-w-0 lg:h-svh">
         {!full && <SidebarSplitter value={layout.left} onChange={left => setLayout({ left })} />}
-        <header inert={full} className={cn('flex h-12 shrink-0 items-center gap-2 overflow-hidden border-b pr-4 pl-2 transition-[height] duration-200 ease-out', full && 'h-0 border-b-0')}>
+        <header inert={full} data-dim className={cn('flex h-12 shrink-0 items-center gap-2 overflow-hidden border-b pr-4 pl-2 transition-[height,opacity,filter] duration-200 ease-out', full && 'h-0 border-b-0')}>
           <SidebarTrigger />
           <Separator orientation="vertical" className="mr-1 h-4! self-center!" />
           <nav aria-label="Project" className="flex min-w-0 items-center gap-2 text-muted-foreground">
@@ -334,7 +347,7 @@ export default function App() {
           className="grid min-h-0 flex-1 transition-[grid-template-columns] duration-200 ease-out lg:grid-cols-[minmax(0,1fr)_var(--right)]">
           <div className="flex min-h-0 min-w-0 flex-col bg-canvas">
             <Tabs value={tab} onValueChange={setTab} className={cn('@container relative min-h-0 gap-0 lg:h-auto lg:flex-1', full ? 'h-svh' : 'h-[26rem] sm:h-[60vh]')}>
-              <div className="absolute top-3 left-3 z-10 flex items-center gap-2">
+              <div data-fade className="absolute top-3 left-3 z-10 flex items-center gap-2">
                 <TabsList className="border bg-background shadow-xs">
                   <TabsTrigger value="plan" className="px-2.5 data-active:bg-muted data-active:shadow-none!">Plan</TabsTrigger>
                   <TabsTrigger value="3d" disabled={editing} className="px-2.5 data-active:bg-muted data-active:shadow-none!">3D model</TabsTrigger>
@@ -413,7 +426,7 @@ export default function App() {
           <aside aria-label="Result" className={cn('relative flex min-h-0 min-w-0 flex-col', full ? 'lg:overflow-hidden' : 'border-t lg:border-t-0 lg:border-l')}>
             {!full && <Splitter pane="right" label="Resize the result panel" value={layout.right} onChange={right => setLayout({ right })} className="left-0" />}
             {/* A fixed width, so the panel slides away in full screen instead of being squeezed. */}
-            <div inert={full} tabIndex={0} className={cn('flex flex-col gap-5 p-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset lg:min-h-0 lg:w-[calc(var(--pane)-1px)] lg:flex-1 lg:overflow-y-auto', full && 'max-lg:hidden')}>
+            <div inert={full} data-dim tabIndex={0} className={cn('flex flex-col gap-5 p-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset lg:min-h-0 lg:w-[calc(var(--pane)-1px)] lg:flex-1 lg:overflow-y-auto', full && 'max-lg:hidden')}>
               {floor && <Inspector floor={floor} solution={shown} selected={selected} banned={banned} onToggleBan={toggleBan} edit={byHand} />}
               {infeasible ? <p className="text-muted-foreground">No design under these rules.</p>
                 : editing && solved ? <ResultPanel manual solution={shown} stale={false} proving={false} trace={[]} baseline={{ name: "the solver's design", build: solved.verify.cost_usd, life: solved.verify.lifetime_usd }} />
