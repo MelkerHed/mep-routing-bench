@@ -80,6 +80,14 @@ or losses, and mark every run and load within 10 % of a limit. A room shows its 
 the pointer, and a click lights up everything that feeds it.
 The 3D tab renders the exported IFC4 file itself with web-ifc, so it shows what Revit or Bonsai would open.
 
+Edit turns the solver's design into one to change by hand: drag a load or a tray junction onto another run to supply
+it from there, or drag a cable size from the palette onto a run. Each edit goes to the same independent checker
+(`POST /api/check`) and comes back with its schedules, so the cost against the solver's design, the losses and any
+overloaded run or missed voltage-drop limit show at once. Every edit keeps the design one tree from the riser to every
+load; Undo steps back, and the 3D view and the IFC export stay on the solver's design. Full screen leaves the drawing
+with the key figures and the assistant on it. The sidebar, the result panel and the schedules resize by their edges
+(arrow keys too), and the colour key opens from its chip; the browser remembers both.
+
 Each set of rules is a scenario in the sidebar, saved in the browser and compared against the first one. The
 assistant under the result takes an instruction in words ("no cable on the north feeder, lighting drop under 2 %") and a Claude
 model writes the rules for a new scenario. It only writes rules, limited to tray runs and cable sizes that exist;

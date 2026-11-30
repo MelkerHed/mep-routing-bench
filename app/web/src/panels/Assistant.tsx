@@ -20,10 +20,12 @@ type Props = {
   active: string
   onApply: (a: Assist, instruction: string) => void
   onSelect: (id: string) => void
+  /** Over the drawing instead of docked in the result panel: full screen. Only the last exchange shows. */
+  floating?: boolean
 }
 
 /** Words in, a new scenario out. The assistant only writes rules; the solver and the checker do the engineering. */
-export function Assistant({ floor, rules, objective, log, active, onApply, onSelect }: Props) {
+export function Assistant({ floor, rules, objective, log, active, onApply, onSelect, floating }: Props) {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [spent, setSpent] = useState(0)
@@ -54,11 +56,13 @@ export function Assistant({ floor, rules, objective, log, active, onApply, onSel
   }
 
   return (
-    <section aria-label="Assistant" className="flex shrink-0 flex-col gap-2 border-t bg-sidebar p-4">
-      <Heading action={spent > 0 && <span className="num text-xs text-muted-foreground">{usd(spent, 3)} this session</span>}>Assistant</Heading>
+    <section aria-label="Assistant" className={cn('flex shrink-0 flex-col gap-2', floating
+      ? 'fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-1/2 z-20 w-[min(34rem,calc(100%-1.5rem))] -translate-x-1/2 animate-in rounded-xl border bg-background/90 p-2 shadow-lg backdrop-blur duration-300 fade-in slide-in-from-bottom-3'
+      : 'border-t bg-sidebar p-4')}>
+      {!floating && <Heading action={spent > 0 && <span className="num text-xs text-muted-foreground">{usd(spent, 3)} this session</span>}>Assistant</Heading>}
       {(log.length > 0 || busy) && (
-        <div className="flex max-h-44 flex-col gap-2.5 overflow-y-auto overscroll-contain" aria-label="Instructions so far" aria-live="polite">
-          {log.map(s => (
+        <div className={cn('flex flex-col gap-2.5 overflow-y-auto overscroll-contain', floating ? 'max-h-24 px-1' : 'max-h-44')} aria-label="Instructions so far" aria-live="polite">
+          {(floating ? log.slice(-1) : log).map(s => (
             <div key={s.id} className="flex flex-col gap-1">
               <Message align="end"><MessageContent><Bubble variant="muted" align="end" className="max-w-[92%]"><BubbleContent className="px-2.5 py-1.5 leading-5">{s.ask}</BubbleContent></Bubble></MessageContent></Message>
               <Message><MessageContent>
@@ -78,8 +82,8 @@ export function Assistant({ floor, rules, objective, log, active, onApply, onSel
         </div>
       )}
       <InputGroup className="bg-background">
-        <InputGroupTextarea ref={box} name="instruction" autoComplete="off" rows={2} value={text} maxLength={500} disabled={busy} aria-label="Describe a change"
-          placeholder="Describe a change: no cable on the north feeder…" className="min-h-14 text-sm"
+        <InputGroupTextarea ref={box} name="instruction" autoComplete="off" rows={floating ? 1 : 2} value={text} maxLength={500} disabled={busy} aria-label="Describe a change"
+          placeholder="Describe a change: no cable on the north feeder…" className={cn('text-sm', floating ? 'min-h-8' : 'min-h-14')}
           onChange={e => setText(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send() } }} />
         <InputGroupAddon align="block-end">

@@ -54,7 +54,7 @@ def floor(fid: str) -> dict:
     return json.loads(FLOORS[fid].read_text())
 
 
-def params(req: SolveRequest) -> dict:
+def params(req) -> dict:  # a SolveRequest or a CheckRequest: a floor and its rules
     f = floor(req.floor)
     known = {frozenset(e[:2]) for e in f["edges"]}
     bad = [e for e in req.rules.banned_edges if frozenset(e) not in known]
@@ -81,7 +81,7 @@ def key_of(req: SolveRequest) -> str:
     return req.model_copy(update={"rules": req.rules.model_copy(update={"banned_edges": runs})}).model_dump_json()
 
 
-def package(p: dict, req: SolveRequest, r: dict, h: dict | None, trace: list) -> dict:
+def package(p: dict, req, r: dict, h: dict | None, trace: list) -> dict:
     """A design as the app shows it: checked by the verifier, with its schedule, loads and bill of materials."""
     check = verify(p, r["design"])
     rows = design_rows(p, r["design"])
@@ -263,6 +263,28 @@ def post_ifc(req: SolveRequest) -> Response:
     m.header.file_name.name = name
     return Response(m.to_string(), media_type="application/x-step",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+class CheckRequest(BaseModel):
+    floor: str = "office_floor"
+    rules: Rules = Rules()
+    objective: Literal["build", "lifetime"] = "build"
+    arcs: list[tuple[str, str, float]] = Field(max_length=400)  # from, to, size in mm2
+
+
+@app.post("/api/check")
+def post_check(req: CheckRequest) -> dict:
+    """A design drawn by hand, put through the same independent check and schedules as one of the solver's."""
+    p = params(req)
+    known, sizes = {frozenset(e[:2]) for e in p["edges"]}, {c["size_mm2"] for c in p["cables"]}
+    if any(frozenset((a, b)) not in known or s not in sizes for a, b, s in req.arcs) or len({(a, b) for a, b, _ in req.arcs}) < len(req.arcs):
+        raise HTTPException(422, "The design uses a run or a cable size this floor does not have, or a run twice.")
+    design = {"arcs": [{"from": a, "to": b, "size_mm2": s} for a, b, s in req.arcs]}
+    check = verify(p, design)
+    if check["max_vdrop_pct"] is None:  # not one tree from the riser to every load, so there are no currents to schedule
+        raise HTTPException(422, check["errors"][-1])
+    cost = check.get("lifetime_usd", check["cost_usd"]) if req.objective == "lifetime" else check["cost_usd"]
+    return package(p, req, {"design": design, "status": "Manual", "cost_usd": cost, "solver_seconds": 0}, None, [])
 
 
 class AssistRequest(BaseModel):

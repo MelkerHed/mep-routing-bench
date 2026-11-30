@@ -211,3 +211,15 @@ def test_identical_requests_arriving_together_share_one_solve(monkeypatch):
     for t in threads:
         t.join()
     assert runs == ["same"] and got == [{"status": "Optimal"}] * 3 and not main.RUNNING
+
+
+def test_a_design_edited_by_hand_gets_the_same_check_and_a_broken_tree_is_refused(base):
+    arcs = [[a["from"], a["to"], a["size_mm2"]] for a in base["design"]["arcs"]]
+    same = c.post("/api/check", json={"arcs": arcs}).json()
+    assert same["status"] == "Manual" and same["verify"] == base["verify"] and same["bom"] == base["bom"]
+    heavy = max(base["rows"], key=lambda r: r["current_a"])  # the riser feeder on the smallest cable cannot carry its load
+    thin = c.post("/api/check", json={"arcs": [[a, b, 2.5 if (a, b) == (heavy["from"], heavy["to"]) else s] for a, b, s in arcs]}).json()
+    assert any("exceeds" in e for e in thin["verify"]["errors"]) and thin["cost_usd"] < base["cost_usd"]
+    assert c.post("/api/check", json={"arcs": arcs[1:]}).status_code == 422  # a load left without supply
+    assert c.post("/api/check", json={"arcs": arcs + [arcs[0]]}).status_code == 422
+    assert c.post("/api/check", json={"arcs": [["R", "nowhere", 4]]}).status_code == 422

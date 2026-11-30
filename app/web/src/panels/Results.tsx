@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Floor, Solved, TracePoint } from '../api'
 import { edgeKey, headroom, sizeColor, usd } from '../cables'
 import { convergence } from '../convergence'
-import type { Selection } from '../Plan'
+import type { Edit, Selection } from '../Plan'
 import { Fact, Heading } from './Rules'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
@@ -83,9 +83,13 @@ function Convergence({ trace, onReplay }: { trace: TracePoint[]; onReplay?: () =
   )
 }
 
-type ResultProps = { solution: Solved | null; stale: boolean; proving: boolean; trace: TracePoint[]; onReplay?: () => void; baseline?: { name: string; build: number; life: number } }
+type ResultProps = {
+  solution: Solved | null; stale: boolean; proving: boolean; trace: TracePoint[]; onReplay?: () => void; baseline?: { name: string; build: number; life: number }
+  /** The design was edited by hand: there is no proof to show, only what the checker found. */
+  manual?: boolean
+}
 
-export function ResultPanel({ solution, stale, proving, trace, onReplay, baseline }: ResultProps) {
+export function ResultPanel({ solution, stale, proving, trace, onReplay, baseline, manual }: ResultProps) {
   if (!solution) {
     return (
       <div className="flex flex-col gap-3" aria-busy>
@@ -131,6 +135,20 @@ export function ResultPanel({ solution, stale, proving, trace, onReplay, baselin
         <Stat label="Losses at full load" value={`${(v.loss_w / 1000).toFixed(2)} kW`} />
       </section>
 
+      {manual ? (
+        <section className="flex flex-col gap-1">
+          <Heading>Independent check</Heading>
+          <div className="flex items-center gap-2 py-1 font-medium">
+            {v.errors.length === 0 ? <CircleCheckIcon className="size-4 text-ok" /> : <TriangleAlertIcon className="size-4 text-destructive" />}
+            {v.errors.length === 0 ? 'Meets every rule' : `${v.errors.length} ${v.errors.length === 1 ? 'violation' : 'violations'}`}
+          </div>
+          {v.errors.length > 0 && (
+            <ul className="num flex flex-col gap-1 text-xs text-destructive" data-testid="violations">
+              {v.errors.map(e => <li key={e}>{e.replace('->', ' → ').replace('mm2', 'mm²')}</li>)}
+            </ul>
+          )}
+        </section>
+      ) : (
       <section className="flex flex-col gap-1">
         <Heading>Verification</Heading>
         <div className="flex items-center gap-2 py-1 font-medium">
@@ -148,6 +166,19 @@ export function ResultPanel({ solution, stale, proving, trace, onReplay, baselin
             : <span className="text-destructive">{v.errors.length} violations</span>} />
         </dl>
       </section>
+      )}
+    </div>
+  )
+}
+
+/** While editing by hand: the other nodes that could supply this one, as buttons. Dragging on the plan does the same. */
+function Supply({ edit, node }: { edit: Edit; node: string }) {
+  const opts = edit.options(node)
+  if (opts.length === 0) return null
+  return (
+    <div role="group" aria-label={`Supply ${node} from`} className="mt-2 flex flex-wrap items-center gap-1.5">
+      <span className="text-muted-foreground">Supply from</span>
+      {opts.map(u => <Button key={u} variant="outline" size="xs" className="num" onClick={() => edit.refeed(node, u)}>{u}</Button>)}
     </div>
   )
 }
@@ -172,9 +203,10 @@ type InspectorProps = {
   selected: Selection
   banned: Set<string>
   onToggleBan: (a: string, b: string) => void
+  edit?: Edit
 }
 
-export function Inspector({ floor, solution, selected, banned, onToggleBan }: InspectorProps) {
+export function Inspector({ floor, solution, selected, banned, onToggleBan, edit }: InspectorProps) {
   if (!selected) return null
   if (selected.kind === 'load') {
     if (!floor.rooms[selected.id]) return null
@@ -182,6 +214,7 @@ export function Inspector({ floor, solution, selected, banned, onToggleBan }: In
       <section className="flex animate-in flex-col gap-1 duration-200 fade-in slide-in-from-bottom-1" aria-label="Selected load">
         <Heading>Selection</Heading>
         <LoadFacts floor={floor} solution={solution} id={selected.id} />
+        {edit && <Supply edit={edit} node={selected.id} />}
         <Separator className="mt-4" />
       </section>
     )
@@ -219,7 +252,8 @@ export function Inspector({ floor, solution, selected, banned, onToggleBan }: In
           <Fact k="Loss" v={`${row.loss_w.toFixed(1)} W`} />
         </> : <Fact k="Status" v={off ? 'Excluded' : 'No cable'} />}
       </dl>
-      {tray && (
+      {edit && row && <Supply edit={edit} node={row.to} />}
+      {tray && !edit && (
         <Button variant="outline" size="sm" className="mt-2 self-start" onClick={() => onToggleBan(a, b)}>
           {off ? <CheckIcon data-icon="inline-start" /> : <BanIcon data-icon="inline-start" />}
           {off ? 'Allow this run' : 'Exclude this run'}

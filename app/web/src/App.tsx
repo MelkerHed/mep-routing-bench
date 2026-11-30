@@ -1,9 +1,11 @@
-import { CircleAlertIcon, DownloadIcon } from 'lucide-react'
+import { CircleAlertIcon, DownloadIcon, Maximize2Icon, Minimize2Icon, PencilIcon, RotateCcwIcon, Undo2Icon } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { download, getFloor, ifcBytes, solve, solveStream, type Assist, type Floor, type Objective, type Rules, type Solution, type Solved, type SolveRequest, type TracePoint } from './api'
-import { edgeKey, feedPath, type ColorBy } from './cables'
-import { Plan, type Selection } from './Plan'
+import { check, download, getFloor, ifcBytes, solve, solveStream, type Assist, type Floor, type Objective, type Rules, type Solution, type Solved, type SolveRequest, type TracePoint } from './api'
+import { edgeKey, feedPath, usd, type ColorBy } from './cables'
+import { feedOptions, refeed, type Arc } from './edit'
+import { Splitter, useLayout } from './layout'
+import { Plan, type Edit, type Selection } from './Plan'
 import { Assistant } from './panels/Assistant'
 import { Legend } from './panels/Legend'
 import { Inspector, ResultPanel } from './panels/Results'
@@ -15,11 +17,12 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { Separator } from '@/components/ui/separator'
-import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
+import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
 import { Toaster } from '@/components/ui/sonner'
 import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { TooltipProvider } from '@/components/ui/tooltip'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { cn } from '@/lib/utils'
 
 // three.js and the IFC parser are two thirds of the bundle; load them only when the 3D tab opens.
 const Model3D = lazy(() => import('./Model3D').then(m => ({ default: m.Model3D })))
@@ -47,6 +50,14 @@ function stored(): Book {
   return START
 }
 
+/** The sidebar's edge, to drag. Only while the sidebar is docked open. */
+function SidebarSplitter({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+  const { state, isMobile } = useSidebar()
+  return state === 'expanded' && !isMobile ? <Splitter pane="left" label="Resize the sidebar" value={value} onChange={onChange} className="left-0" /> : null
+}
+
+const headline = (s: Solved) => (s.objective === 'lifetime' ? s.verify.lifetime_usd : s.verify.cost_usd)
+
 export default function App() {
   const [floor, setFloor] = useState<Floor | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -64,6 +75,13 @@ export default function App() {
   const replayTimers = useRef<number[]>([])
   const [exporting, setExporting] = useState(false)
   const [colorBy, setColorBy] = useState<ColorBy>('size')
+  const [layout, setLayout] = useLayout()
+  const [menu, setMenu] = useState(true)
+  const [full, setFull] = useState(false)
+  const [tab, setTab] = useState('plan')
+  const [editing, setEditing] = useState(false)
+  const [edits, setEdits] = useState<Solved[]>([]) // the design after each edit by hand, newest last, as the checker returned it
+  const editSeq = useRef(0)
 
   const load = useCallback(() => {
     setLoadError(null)
@@ -85,6 +103,7 @@ export default function App() {
   useEffect(() => {
     const ac = new AbortController(), t0 = Date.now(), key = JSON.stringify(request)
     replayTimers.current.forEach(clearTimeout); setReplaying(false); setCleared(false)
+    editSeq.current++; setEditing(false); setEdits([]) // edits by hand belong to the rules they were made under
     setPhase('solving'); setError(null); setElapsed(0); setTrace([])
     const tick = setInterval(() => setElapsed(Math.round((Date.now() - t0) / 1000)), 1000)
     const start = setTimeout(async () => { // debounce: typing a limit should not queue a solve per keystroke
@@ -130,6 +149,8 @@ export default function App() {
     }, 250 + i * 1600))
   } : undefined
   const infeasible = phase === 'done' && solution != null && !solution.design
+  // What the plan, the schedules and the figures show: the solver's design, or the user's edit of it.
+  const shown = editing ? edits[edits.length - 1] ?? solved : solved
   const banned = useMemo(() => new Set(rules.banned_edges.map(([a, b]) => edgeKey(a, b))), [rules.banned_edges])
   const toggleBan = useCallback((a: string, b: string) => setRules(r => {
     const k = edgeKey(a, b), on = r.banned_edges.some(e => edgeKey(e[0], e[1]) === k)
@@ -142,6 +163,45 @@ export default function App() {
     const row = solved.rows.find(r => edgeKey(r.from, r.to) === selected.id)
     return row ? feedPath(solved.rows, row.to) : null
   }, [selected, solved, floor])
+
+  // An edit by hand goes to the same independent checker as a solver's design and comes back with its schedules.
+  const applyEdit = useCallback(async (arcs: Arc[]) => {
+    const n = ++editSeq.current
+    try {
+      const r = await check({ floor: FLOOR, rules, objective, arcs })
+      if (n === editSeq.current) setEdits(e => [...e, r])
+    } catch (e) { toast.error('That edit did not hold', { description: e instanceof Error ? e.message : String(e) }) }
+  }, [rules, objective])
+  const arcs = shown?.design.arcs
+  const byHand = useMemo<Edit | undefined>(() => (editing && floor && arcs ? {
+    options: v => feedOptions(floor, banned, arcs, v),
+    refeed: (v, u) => { const next = refeed(floor, banned, arcs, v, u); if (next) void applyEdit(next) },
+    resize: (k, size) => { if (arcs.some(a => edgeKey(a.from, a.to) === k && a.size_mm2 !== size)) void applyEdit(arcs.map(a => (edgeKey(a.from, a.to) === k ? { ...a, size_mm2: size } : a))) },
+  } : undefined), [editing, floor, arcs, banned, applyEdit])
+  const undo = useCallback(() => { editSeq.current++; setEdits(e => e.slice(0, -1)) }, [])
+  const reset = () => {
+    const was = edits, n = ++editSeq.current
+    setEdits([])
+    // The edits come back only while nothing else has changed the design since.
+    toast("Back to the solver's design", { action: { label: 'Undo', onClick: () => { if (editSeq.current === n) setEdits(was) } } })
+  }
+
+  const goFull = (on: boolean) => {
+    setFull(on)
+    // The browser's own full screen as well, where it is allowed; the layout does not depend on it.
+    if (on) void document.documentElement.requestFullscreen?.().catch(() => {})
+    else if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+  }
+  useEffect(() => {
+    const left = () => { if (!document.fullscreenElement) setFull(false) } // Esc, or the browser's own exit
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement).closest('input, select, textarea, [role=combobox]')) return
+      if (editing && (e.metaKey || e.ctrlKey) && e.key === 'z') { e.preventDefault(); undo() }
+      else if (e.key === 'Escape' && full && !selected && !document.fullscreenElement) setFull(false)
+    }
+    document.addEventListener('fullscreenchange', left); window.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('fullscreenchange', left); window.removeEventListener('keydown', onKey) }
+  }, [editing, full, selected, undo])
 
   const add = (s: Omit<Scenario, 'id'>) => { const id = crypto.randomUUID(); setBook(b => ({ list: [...b.list, { ...s, id }], active: id })) }
   const applyAssist = (a: Assist, ask: string) => add({ name: a.name, rules: a.rules, objective: a.objective, ask, note: a.summary })
@@ -176,15 +236,28 @@ export default function App() {
   const pick = (id: string) => { setBook(b => ({ ...b, active: id })); setSelected(null) }
   // The first scenario is the yardstick: every other one reads as a difference from it.
   const first = book.list[0], base = first.id === current.id ? undefined : summaries[JSON.stringify(requestOf(first))]
+  const broken = shown?.verify.errors.length ?? 0, delta = shown && solved ? Math.round(headline(shown) - headline(solved)) : 0
+  const pill = shown != null && (full || editing) // the figures ride on the drawing when the panel is away or the design is the user's
+  const status = (
+    <Badge variant="outline" role="status" className="h-6 gap-1.5 px-2 font-normal">
+      {editing && shown ? <><span className={cn('size-1.5 rounded-full', broken ? 'bg-destructive' : 'bg-ok')} />Edited by hand · {broken ? `${broken} ${broken === 1 ? 'violation' : 'violations'}` : 'meets the rules'}</>
+        : phase !== 'done' ? <><Spinner role="presentation" aria-label={undefined} />{replaying ? 'Replaying the solve' : phase === 'proving' ? `Proving optimality · ${elapsed} s` : 'Solving'}</>
+        : error ? <><span className="size-1.5 rounded-full bg-destructive" />Solve failed</>
+        : !solved ? <><span className="size-1.5 rounded-full bg-destructive" />No feasible design</>
+        : solved.gap_pct === 0 ? <><span className="size-1.5 rounded-full bg-ok" />Proven optimal</>
+        : <><span className="size-1.5 rounded-full bg-warn" />Best found{solved.gap_pct != null && ` · gap ${solved.gap_pct.toFixed(2)} %`}</>}
+    </Badge>
+  )
   return (
     <TooltipProvider delayDuration={300}>
-    <SidebarProvider style={{ '--sidebar-width': '17.5rem' } as React.CSSProperties} className="text-sm">
+    <SidebarProvider open={menu && !full} onOpenChange={setMenu} style={{ '--sidebar-width': `${layout.left}px` } as React.CSSProperties} className="text-sm">
       <AppSidebar floor={floor} scenarios={book.list} active={current} summaryOf={s => summaries[JSON.stringify(requestOf(s))]}
         onSelect={pick}
         onAdd={() => add({ name: `Copy of ${current.name}`.slice(0, 40), rules, objective })} onDelete={remove}
         setRules={setRules} setObjective={setObjective} onAllow={toggleBan} onPick={id => setSelected({ kind: 'edge', id })} />
       <SidebarInset className="min-w-0 lg:h-svh">
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b pr-4 pl-2">
+        {!full && <SidebarSplitter value={layout.left} onChange={left => setLayout({ left })} />}
+        <header inert={full} className={cn('flex h-12 shrink-0 items-center gap-2 overflow-hidden border-b pr-4 pl-2 transition-[height] duration-200 ease-out', full && 'h-0 border-b-0')}>
           <SidebarTrigger />
           <Separator orientation="vertical" className="mr-1 h-4! self-center!" />
           <nav aria-label="Project" className="flex min-w-0 items-center gap-2 text-muted-foreground">
@@ -193,29 +266,61 @@ export default function App() {
             <span className="truncate font-medium text-foreground">{current.name}</span>
           </nav>
           <div className="ml-auto flex shrink-0 items-center gap-2">
-            <Badge variant="outline" role="status" className="h-6 gap-1.5 px-2 font-normal">
-              {phase !== 'done' ? <><Spinner role="presentation" aria-label={undefined} />{replaying ? 'Replaying the solve' : phase === 'proving' ? `Proving optimality · ${elapsed} s` : 'Solving'}</>
-                : error ? <><span className="size-1.5 rounded-full bg-destructive" />Solve failed</>
-                : !solved ? <><span className="size-1.5 rounded-full bg-destructive" />No feasible design</>
-                : solved.gap_pct === 0 ? <><span className="size-1.5 rounded-full bg-ok" />Proven optimal</>
-                : <><span className="size-1.5 rounded-full bg-warn" />Best found{solved.gap_pct != null && ` · gap ${solved.gap_pct.toFixed(2)} %`}</>}
-            </Badge>
-            <Button size="sm" disabled={!solved || phase !== 'done' || exporting} onClick={exportIfc}>
+            {!full && status}
+            <Button size="sm" disabled={!solved || phase !== 'done' || exporting || editing} onClick={exportIfc}>
               {exporting ? <Spinner data-icon="inline-start" /> : <DownloadIcon data-icon="inline-start" />}Export IFC
             </Button>
           </div>
         </header>
 
-        <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_288px] xl:grid-cols-[minmax(0,1fr)_320px]">
+        <div style={{ '--right': full ? '0px' : `${layout.right}px`, '--pane': `${layout.right}px` } as React.CSSProperties}
+          className="grid min-h-0 flex-1 transition-[grid-template-columns] duration-200 ease-out lg:grid-cols-[minmax(0,1fr)_var(--right)]">
           <div className="flex min-h-0 min-w-0 flex-col bg-canvas">
-            <Tabs defaultValue="plan" className="relative h-[26rem] min-h-0 gap-0 sm:h-[60vh] lg:h-auto lg:flex-1">
-              <TabsList className="absolute top-3 left-3 z-10 border bg-background shadow-xs">
-                <TabsTrigger value="plan" className="px-2.5 data-active:bg-muted data-active:shadow-none!">Plan</TabsTrigger>
-                <TabsTrigger value="3d" className="px-2.5 data-active:bg-muted data-active:shadow-none!">3D model</TabsTrigger>
-              </TabsList>
+            <Tabs value={tab} onValueChange={setTab} className={cn('@container relative min-h-0 gap-0 lg:h-auto lg:flex-1', full ? 'h-svh' : 'h-[26rem] sm:h-[60vh]')}>
+              <div className="absolute top-3 left-3 z-10 flex items-center gap-2">
+                <TabsList className="border bg-background shadow-xs">
+                  <TabsTrigger value="plan" className="px-2.5 data-active:bg-muted data-active:shadow-none!">Plan</TabsTrigger>
+                  <TabsTrigger value="3d" disabled={editing} className="px-2.5 data-active:bg-muted data-active:shadow-none!">3D model</TabsTrigger>
+                </TabsList>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button variant="outline" size="icon-sm" className="bg-background shadow-xs" aria-pressed={full} aria-label={full ? 'Exit full screen' : 'Full screen'} onClick={() => goFull(!full)}>
+                      {full ? <Minimize2Icon /> : <Maximize2Icon />}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">{full ? 'Exit full screen' : 'Full screen'}</TooltipContent>
+                </Tooltip>
+                <Button variant={editing ? 'default' : 'outline'} size="sm" className={cn('shadow-xs', !editing && 'bg-background')} aria-pressed={editing}
+                  disabled={!solved || phase !== 'done'} onClick={() => { setEditing(e => !e); setTab('plan'); setSelected(null) }}>
+                  <PencilIcon data-icon="inline-start" />{editing ? 'Done' : 'Edit'}
+                </Button>
+              </div>
+              {pill && (
+                <div className="num absolute top-3 left-1/2 z-10 flex min-h-8 max-w-[calc(100%-1.5rem)] -translate-x-1/2 animate-in items-center gap-x-2.5 overflow-hidden rounded-lg border bg-background pr-1 pl-3 whitespace-nowrap shadow-xs duration-200 fade-in slide-in-from-top-2 @max-5xl:top-14 @max-xl:top-25 @max-xl:flex-wrap @max-xl:justify-center @max-xl:py-0.5" data-testid="figures">
+                  {!editing && <span className="truncate font-medium">{current.name}</span>}
+                  <span className="font-medium">{usd(headline(shown))}</span>
+                  {editing && <>
+                    <span className="text-muted-foreground" data-testid="edit-delta">{delta === 0 ? 'same as the solver' : `${delta > 0 ? '+' : '−'}${usd(Math.abs(delta))} vs the solver`}</span>
+                    <span className="text-muted-foreground max-sm:hidden">{(shown.verify.loss_w / 1000).toFixed(2)} kW lost</span>
+                  </>}
+                  {full ? status : !editing && <span className="w-2" />}
+                  {editing && (
+                    <span className="flex items-center">
+                      <Tooltip>
+                        <TooltipTrigger asChild><Button variant="ghost" size="icon-sm" aria-label="Undo the last edit" disabled={edits.length === 0} onClick={undo}><Undo2Icon /></Button></TooltipTrigger>
+                        <TooltipContent side="bottom">Undo</TooltipContent>
+                      </Tooltip>
+                      <Tooltip>
+                        <TooltipTrigger asChild><Button variant="ghost" size="icon-sm" aria-label="Back to the solver's design" disabled={edits.length === 0} onClick={reset}><RotateCcwIcon /></Button></TooltipTrigger>
+                        <TooltipContent side="bottom">Back to the solver's design</TooltipContent>
+                      </Tooltip>
+                    </span>
+                  )}
+                </div>
+              )}
               {!floor ? <div className="flex size-full items-center justify-center" aria-busy><Spinner className="size-5 text-muted-foreground" /></div> : <>
                 <TabsContent value="plan" className="min-h-0">
-                  <Plan floor={floor} solution={cleared ? null : solved} colorBy={colorBy} banned={banned} selected={selected} onSelect={setSelected} onToggleBan={toggleBan} />
+                  <Plan floor={floor} solution={cleared ? null : shown} colorBy={colorBy} banned={banned} selected={selected} onSelect={setSelected} onToggleBan={toggleBan} edit={byHand} />
                 </TabsContent>
                 <TabsContent value="3d" className="min-h-0">
                   <Suspense fallback={<div className="flex size-full items-center justify-center"><Spinner className="size-5 text-muted-foreground" /></div>}>
@@ -223,25 +328,29 @@ export default function App() {
                   </Suspense>
                 </TabsContent>
               </>}
-              {floor && solved && <Legend floor={floor} solution={solved} colorBy={colorBy} onColorBy={setColorBy} />}
+              {floor && shown && <Legend floor={floor} solution={shown} colorBy={colorBy} onColorBy={setColorBy} open={layout.legend} onOpen={legend => setLayout({ legend })} className={full ? 'max-lg:bottom-44' : undefined} />}
               {(infeasible || error) && (
-                <Alert variant="destructive" className="absolute top-14 left-1/2 w-[min(28rem,calc(100%-1.5rem))] -translate-x-1/2 animate-in bg-background shadow-md duration-200 fade-in">
+                <Alert variant="destructive" className={cn('absolute left-1/2 w-[min(28rem,calc(100%-1.5rem))] -translate-x-1/2 animate-in bg-background shadow-md duration-200 fade-in', pill ? 'top-26 @max-xl:top-44' : 'top-14 @max-xl:top-25')}>
                   <CircleAlertIcon />
                   <AlertTitle>{error ? 'The solve failed' : 'No feasible design'}</AlertTitle>
                   <AlertDescription>{error ?? (solution && !solution.design ? solution.message : '')}</AlertDescription>
                 </Alert>
               )}
             </Tabs>
-            {floor && <Schedules floor={floor} solution={solved} busy={phase !== 'done' && !solved} selected={selected} onSelect={setSelected} />}
+            {floor && <Schedules floor={floor} solution={shown} busy={phase !== 'done' && !solved} selected={selected} onSelect={setSelected}
+              height={layout.bottom} onHeight={bottom => setLayout({ bottom })} away={full} />}
           </div>
 
-          <aside aria-label="Result" className="flex min-h-0 flex-col border-t lg:border-t-0 lg:border-l">
-            <div tabIndex={0} className="flex flex-col gap-5 p-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
-              {floor && <Inspector floor={floor} solution={solved} selected={selected} banned={banned} onToggleBan={toggleBan} />}
+          <aside aria-label="Result" className={cn('relative flex min-h-0 min-w-0 flex-col', full ? 'lg:overflow-hidden' : 'border-t lg:border-t-0 lg:border-l')}>
+            {!full && <Splitter pane="right" label="Resize the result panel" value={layout.right} onChange={right => setLayout({ right })} className="left-0" />}
+            {/* A fixed width, so the panel slides away in full screen instead of being squeezed. */}
+            <div inert={full} tabIndex={0} className={cn('flex flex-col gap-5 p-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset lg:min-h-0 lg:w-[calc(var(--pane)-1px)] lg:flex-1 lg:overflow-y-auto', full && 'max-lg:hidden')}>
+              {floor && <Inspector floor={floor} solution={shown} selected={selected} banned={banned} onToggleBan={toggleBan} edit={byHand} />}
               {infeasible ? <p className="text-muted-foreground">No design under these rules.</p>
+                : editing && solved ? <ResultPanel manual solution={shown} stale={false} proving={false} trace={[]} baseline={{ name: "the solver's design", build: solved.verify.cost_usd, life: solved.verify.lifetime_usd }} />
                 : <ResultPanel solution={solved} stale={busy && solved != null} proving={phase === 'proving'} trace={phase === 'done' ? solved?.trace ?? [] : trace} onReplay={replay} baseline={base ? { name: first.name, ...base } : undefined} />}
             </div>
-            {floor && <Assistant floor={floor} rules={rules} objective={objective} log={book.list.filter(s => s.ask)} active={current.id} onApply={applyAssist} onSelect={pick} />}
+            {floor && <Assistant floor={floor} rules={rules} objective={objective} log={book.list.filter(s => s.ask)} active={current.id} onApply={applyAssist} onSelect={pick} floating={full} />}
           </aside>
         </div>
       </SidebarInset>

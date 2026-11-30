@@ -1,12 +1,16 @@
 import { ActivityIcon, Grid3x3Icon, MaximizeIcon, MinusIcon, PlusIcon, TagIcon } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import type { Door, Floor, Pt, Row, Solved, Space } from './api'
-import { cableColor, edgeKey, feedPath, headroom, nearRating, scaleOf, strokeFor, type ColorBy } from './cables'
+import { cableColor, edgeKey, feedPath, headroom, nearRating, scaleOf, strokeFor, usd, type ColorBy } from './cables'
 import { Button } from '@/components/ui/button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { cn } from '@/lib/utils'
 
 export type Selection = { kind: 'load' | 'arc' | 'edge' | 'space'; id: string } | null
+/** Editing by hand: the nodes that could supply a node instead, and the two changes the plan can make. */
+export type Edit = { options: (node: string) => string[]; refeed: (node: string, from: string) => void; resize: (run: string, size: number) => void }
 
 type Props = {
   floor: Floor
@@ -16,6 +20,8 @@ type Props = {
   selected: Selection
   onSelect: (s: Selection) => void
   onToggleBan: (a: string, b: string) => void
+  /** Set while the design is being edited by hand. */
+  edit?: Edit
 }
 
 // Drawing colours. The sheet is white paper on a grey desk; ink is near-black, annotation is the brand blue.
@@ -25,6 +31,17 @@ const MARGIN = { l: 4.2, r: 2.6, t: 4.2, b: 4.6 } // room for grid bubbles and d
 const mm = (m: number) => (m * 1000).toLocaleString('en-US').replace(/,/g, ' ')
 
 const LEAD = 0.62 // line spacing of a room tag, m
+
+/** Distance from a point to a route, in metres. */
+function distTo(pts: Pt[], x: number, y: number) {
+  let m = Infinity
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, ay] = pts[i - 1], dx = pts[i][0] - ax, dy = pts[i][1] - ay
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)))
+    m = Math.min(m, Math.hypot(x - ax - t * dx, y - ay - t * dy))
+  }
+  return m
+}
 
 /** Where each room's name goes: the spot in the room furthest from every cable route, load symbol and door swing,
  *  so no design the solver can return runs a cable through a label. Long names wrap in narrow rooms. */
@@ -66,7 +83,7 @@ export function roomTags(floor: Floor) {
   })
 }
 
-export function Plan({ floor, solution, colorBy, banned, selected, onSelect, onToggleBan }: Props) {
+export function Plan({ floor, solution, colorBy, banned, selected, onSelect, onToggleBan, edit }: Props) {
   const { w, d } = floor.plate
   const host = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 0, h: 0 })
@@ -96,6 +113,11 @@ export function Plan({ floor, solution, colorBy, banned, selected, onSelect, onT
   const drag = useRef<{ x: number; y: number; cx: number; cy: number } | null>(null)
   const moved = useRef(false) // a pan that ends over a cable must not select it
   const measured = useRef({ w: 0, h: 0 }) // the last size the observer saw, to tell a fitted view from a zoomed one
+  // Editing by hand. A node is dragged onto another run to be supplied from there; a size is dragged from the palette onto a cable.
+  const [grab, setGrab] = useState<{ v: string; opts: string[] } | null>(null)
+  const [aim, setAim] = useState<string | null>(null) // the supply the drag would take if released now
+  const [carry, setCarry] = useState<{ size: number; on: boolean } | null>(null)
+  const press = useRef({ x: 0, y: 0, size: 0 }), band = useRef<SVGLineElement>(null), ghost = useRef<HTMLDivElement>(null)
 
   const Y = (y: number) => d - y // sheet y grows down, north is up
   const fitK = useCallback((s: { w: number; h: number }) =>
@@ -160,6 +182,9 @@ export function Plan({ floor, solution, colorBy, banned, selected, onSelect, onT
   const scale = useMemo(() => scaleOf(rows ?? [], (solution?.loads ?? []).map(l => l.limit_pct)), [rows, solution])
   const peak = useMemo(() => Math.max(1, ...(rows ?? []).map(r => r.current_a)), [rows])
   const tint = (r: Row) => cableColor(colorBy, r, floor.cables, scale)
+  // Only a node with somewhere else to be supplied from gets a handle.
+  const movable = useMemo(() => (edit && rows ? rows.map(r => [r.to, edit.options(r.to)] as const).filter(([, o]) => o.length > 0) : []), [edit, rows])
+  const picked = !rows || !selected ? undefined : selected.kind === 'arc' ? used.get(selected.id) : selected.kind === 'load' ? rows.find(r => r.to === selected.id) : undefined
   const focus = useMemo(() => {
     if (!rows || !selected) return null
     if (selected.kind === 'load') return feedPath(rows, selected.id)
@@ -183,6 +208,35 @@ export function Plan({ floor, solution, colorBy, banned, selected, onSelect, onT
     return pts[0]
   }
   const isTray = (a: string, b: string) => floor.nodes[a].kind !== 'room' && floor.nodes[b].kind !== 'room'
+
+  const far = (e: { clientX: number; clientY: number }) => Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > 4
+  /** Pointer handlers that let a node be dragged onto another supply. The nearest candidate run within reach is the aim. */
+  const dragNode = (id: string, opts: string[]) => ({
+    onPointerDown: (e: React.PointerEvent<SVGElement>) => {
+      if (e.button !== 0) return
+      e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId)
+      moved.current = false; press.current = { x: e.clientX, y: e.clientY, size: 0 }
+      setGrab({ v: id, opts }); setAim(null)
+    },
+    onPointerMove: (e: React.PointerEvent<SVGElement>) => {
+      if (grab?.v !== id || !(moved.current ||= far(e))) return
+      const box = host.current!.getBoundingClientRect(), x = vb.x + (e.clientX - box.left) / view.k, y = d - (vb.y + (e.clientY - box.top) / view.k)
+      const b = band.current
+      if (b) { b.setAttribute('x2', String(x)); b.setAttribute('y2', String(Y(y))); b.setAttribute('opacity', '1') }
+      let best: string | null = null, least = Infinity
+      if (Math.hypot(x - floor.nodes[id].x, y - floor.nodes[id].y) > 0.8) for (const u of opts) {
+        const off = distTo(floor.routes[edgeKey(u, id)], x, y), score = off + 0.2 * Math.hypot(x - floor.nodes[u].x, y - floor.nodes[u].y)
+        if (off < 2.5 && score < least) { best = u; least = score }
+      }
+      setAim(best)
+    },
+    onPointerUp: () => { if (grab?.v === id && aim && moved.current) edit?.refeed(id, aim); setGrab(null); setAim(null) },
+    onPointerCancel: () => { setGrab(null); setAim(null) },
+  })
+  const runAt = (e: { clientX: number; clientY: number }) => {
+    const k = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-edge]')?.getAttribute('data-edge')
+    return k && used.has(k) ? k : null
+  }
 
   // Callout for the selection: what it is and the two numbers an engineer checks first.
   let callout: { x: number; y: number; title: string; line: string } | null = null
@@ -360,7 +414,7 @@ export function Plan({ floor, solution, colorBy, banned, selected, onSelect, onT
           {/* anything within 10 % of a limit keeps a ring going, whatever the colours show */}
           {[...used.values()].filter(nearRating).map(r => {
             const k = edgeKey(r.from, r.to), [mx, my] = mid(floor.routes[k])
-            return <circle key={k} data-near={k} className="pulse" cx={mx} cy={Y(my)} r={0.75} fill="none" stroke={AMBER} strokeWidth={0.09} opacity={!focus || focus.has(k) ? 1 : 0.18} style={{ pointerEvents: 'none' }} />
+            return <circle key={k} data-near={k} className="pulse" cx={mx} cy={Y(my)} r={0.75} fill="none" stroke={r.current_a > r.rating_a ? RED : AMBER} strokeWidth={0.09} opacity={!focus || focus.has(k) ? 1 : 0.18} style={{ pointerEvents: 'none' }} />
           })}
 
           {/* terminals: a board for power, a luminaire circuit for lighting */}
@@ -426,9 +480,32 @@ export function Plan({ floor, solution, colorBy, banned, selected, onSelect, onT
                 className="cursor-pointer" strokeLinejoin="round"
                 onPointerEnter={() => setHover(k)} onPointerLeave={() => setHover(h => (h === k ? null : h))}
                 onClick={e => { e.stopPropagation(); if (!moved.current) onSelect({ kind: row ? 'arc' : 'edge', id: k }) }}
-                onDoubleClick={e => { e.stopPropagation(); onToggleBan(a, b) }}>
+                onDoubleClick={e => { e.stopPropagation(); if (!edit) onToggleBan(a, b) }}>
                 <title>{row ? `${row.ref}: ${row.size_mm2} mm², ${row.current_a.toFixed(1)} A` : `${a} – ${b}${banned.has(k) ? ' (excluded)' : ''}`}</title>
               </polyline>
+            )
+          })}
+
+          {/* editing: the runs a grabbed node could be supplied from, the line to the pointer, and the handles */}
+          {grab?.opts.map(u => {
+            const on = aim === u, n = floor.nodes[u]
+            return (
+              <g key={u} className="tag-in" data-option={u}>
+                <polyline points={line(floor.routes[edgeKey(u, grab.v)])} fill="none" stroke={BLUE} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={on ? undefined : '0.3 0.3'}
+                  strokeWidth={on ? 0.34 : 0.14} strokeOpacity={on ? 0.9 : 0.6} style={{ transition: 'stroke-width 120ms ease, stroke-opacity 120ms ease' }} />
+                <circle cx={n.x} cy={Y(n.y)} r={on ? 0.62 : 0.4} fill={on ? BLUE : '#fff'} stroke={BLUE} strokeWidth={0.09} style={{ transition: 'r 120ms ease, fill 120ms ease' }} />
+              </g>
+            )
+          })}
+          {grab && <line ref={band} x1={floor.nodes[grab.v].x} y1={Y(floor.nodes[grab.v].y)} x2={floor.nodes[grab.v].x} y2={Y(floor.nodes[grab.v].y)} opacity={0} stroke={BLUE} strokeWidth={0.07} strokeDasharray="0.18 0.18" />}
+          {movable.map(([id, opts]) => {
+            const n = floor.nodes[id], load = n.kind === 'room'
+            return (
+              <circle key={id} data-grab={id} data-pick cx={n.x} cy={Y(n.y)} r={load ? 0.72 : 0.3} fill={load ? 'transparent' : '#fff'} stroke={BLUE} strokeWidth={load ? 0.07 : 0.09}
+                strokeDasharray={load ? '0.16 0.14' : undefined} className={cn('node-grab', grab?.v === id ? 'cursor-grabbing' : 'cursor-grab')} {...dragNode(id, opts)}
+                onClick={e => { e.stopPropagation(); if (!moved.current) onSelect(load ? { kind: 'load', id } : { kind: 'arc', id: feedOf.get(id)! }) }}>
+                <title>{`Drag ${id} onto another run to supply it from there`}</title>
+              </circle>
             )
           })}
         </svg>
@@ -463,7 +540,43 @@ export function Plan({ floor, solution, colorBy, banned, selected, onSelect, onT
         </div>
       )}
 
-      <div data-chrome className="absolute top-3 right-3 flex items-center gap-2">
+      {edit && <>
+        <div data-chrome role="group" aria-label="Cable sizes" className="absolute top-14 right-3 flex animate-in flex-col gap-px @max-xl:top-36 rounded-lg border bg-background p-1 text-xs shadow-xs duration-200 fade-in slide-in-from-right-2">
+          <span className="px-1.5 pb-0.5 text-muted-foreground">mm²</span>
+          {floor.cables.map(c => (
+            <Tip key={c.size_mm2} side="left" label={`${c.amp_a} A · ${usd(c.cost_usd_m, 2)} a metre`}>
+              <Button variant="ghost" size="xs" aria-pressed={picked?.size_mm2 === c.size_mm2} className={cn('num h-6 cursor-grab touch-none justify-start gap-2 px-1.5 font-normal', picked?.size_mm2 === c.size_mm2 && 'bg-muted font-medium')}
+                onPointerDown={e => { if (e.button === 0) { e.currentTarget.setPointerCapture(e.pointerId); moved.current = false; press.current = { x: e.clientX, y: e.clientY, size: c.size_mm2 } } }}
+                onPointerMove={e => {
+                  if (press.current.size !== c.size_mm2 || !(moved.current ||= far(e))) return
+                  const box = host.current!.getBoundingClientRect()
+                  if (ghost.current) ghost.current.style.translate = `${e.clientX - box.left - 30}px ${e.clientY - box.top - 36}px`
+                  if (!carry?.on || carry.size !== c.size_mm2) setCarry({ size: c.size_mm2, on: true })
+                  setHover(runAt(e))
+                }}
+                onPointerUp={e => {
+                  const k = runAt(e)
+                  if (carry?.on && k) edit.resize(k, c.size_mm2)
+                  press.current.size = 0; setCarry(g => g && { ...g, on: false }); setHover(null)
+                }}
+                onPointerCancel={() => { press.current.size = 0; setCarry(g => g && { ...g, on: false }); setHover(null) }}
+                onClick={() => {
+                  if (moved.current) return
+                  if (picked) edit.resize(edgeKey(picked.from, picked.to), c.size_mm2)
+                  else toast('Pick a cable first, or drag a size onto one')
+                }}>
+                <span className="h-1.5 w-4 rounded-full" style={{ background: c.color }} />{c.size_mm2}
+              </Button>
+            </Tip>
+          ))}
+        </div>
+        <div ref={ghost} aria-hidden className={cn('num pointer-events-none absolute top-0 left-0 z-20 flex h-7 items-center gap-2 rounded-md border bg-background px-2 text-xs font-medium shadow-lg transition-[opacity,scale,rotate] duration-150 ease-out',
+          carry?.on ? 'scale-105 -rotate-3 opacity-100' : 'scale-75 opacity-0')}>
+          <span className="h-1.5 w-4 rounded-full" style={{ background: floor.cables.find(c => c.size_mm2 === carry?.size)?.color }} />{carry?.size} mm²
+        </div>
+      </>}
+
+      <div data-chrome className="absolute top-3 right-3 flex items-center gap-2 @max-xl:top-14">
         <ToggleGroup type="multiple" variant="outline" size="sm" spacing={0} value={layers} onValueChange={setLayers} className="bg-background shadow-xs" aria-label="Drawing layers">
           <Tip label="Grid and dimensions"><ToggleGroupItem value="grid" aria-label="Grid and dimensions"><Grid3x3Icon /></ToggleGroupItem></Tip>
           <Tip label="Cable size tags"><ToggleGroupItem value="tags" aria-label="Cable size tags"><TagIcon /></ToggleGroupItem></Tip>
@@ -488,11 +601,11 @@ export function Plan({ floor, solution, colorBy, banned, selected, onSelect, onT
   )
 }
 
-function Tip({ label, keys, children }: { label: string; keys?: string; children: React.ReactElement }) {
+function Tip({ label, keys, side = 'bottom', children }: { label: string; keys?: string; side?: 'bottom' | 'left'; children: React.ReactElement }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent side="bottom">{label}{keys && <kbd className="ml-2 opacity-70">{keys}</kbd>}</TooltipContent>
+      <TooltipContent side={side}>{label}{keys && <kbd className="ml-2 opacity-70">{keys}</kbd>}</TooltipContent>
     </Tooltip>
   )
 }

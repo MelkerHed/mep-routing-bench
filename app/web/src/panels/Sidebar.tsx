@@ -4,7 +4,7 @@ import { usd } from '../cables'
 import { RulesPanel } from './Rules'
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
-  SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem, SidebarRail, SidebarSeparator,
+  SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem, SidebarSeparator,
 } from '@/components/ui/sidebar'
 import { Skeleton } from '@/components/ui/skeleton'
 
@@ -62,7 +62,6 @@ export function AppSidebar({ floor, scenarios, active, summaryOf, onSelect, onAd
             : <div className="flex flex-col gap-3" aria-busy><Skeleton className="h-8 w-full" /><Skeleton className="h-40 w-full" /></div>}
         </SidebarGroup>
       </SidebarContent>
-      <SidebarRail />
     </Sidebar>
   )
 }

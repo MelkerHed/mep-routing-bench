@@ -16,6 +16,12 @@ async function figure(p: Page, label: string) {
   return money(last)
 }
 
+/** Serious and critical axe findings on the page as it stands. */
+async function serious(p: Page) {
+  const r = await new AxeBuilder({ page: p }).analyze()
+  return r.violations.filter(v => v.impact === 'serious' || v.impact === 'critical').map(v => `${v.id}: ${v.nodes.map(n => n.target).join(' ')}`)
+}
+
 async function solved(p: Page) {
   await p.goto('/')
   await expect(status(p)).toContainText('Proven optimal', { timeout: 30_000 })
@@ -113,6 +119,7 @@ test('the plan colours cables by loading, drop or losses, flags runs near their 
   const bySize = await cable.getAttribute('stroke')
   await expect(page.locator('.cable-flow')).toHaveCount(52) // one moving trace per run
   await expect(page.locator('[data-near]')).not.toHaveCount(0) // the base design has runs at 90 % or more of their rating
+  await page.getByRole('button', { name: /Key, cables coloured by Size/ }).click() // the key and its switch pop out of this chip
   for (const mode of ['Loading', 'Drop', 'Losses']) {
     await page.getByRole('radio', { name: mode }).click()
     await expect(cable).not.toHaveAttribute('stroke', bySize!)
@@ -249,13 +256,124 @@ test('a voltage-drop limit outside 0.5 to 10 % is flagged and never sent', async
   await expect(status(page)).toContainText('Proven optimal')
 })
 
+test('the key to the colours pops out of its chip and stays out across a reload', async ({ page }) => {
+  await solved(page)
+  const chip = page.getByRole('button', { name: /Key, cables coloured by/ }), key = page.locator('#legend')
+  await expect(chip).toHaveAttribute('aria-expanded', 'false')
+  await expect(key).toHaveCSS('opacity', '0')
+  await expect(key).toHaveAttribute('inert', '') // closed, it is out of reach of the keyboard too
+  await chip.click()
+  await expect(key).toHaveCSS('opacity', '1')
+  await expect(page.getByLabel('Cable colours')).toContainText('laid')
+  await page.getByRole('radio', { name: 'Loading' }).click()
+  await expect(chip).toContainText('Loading')
+  await expect(page.getByLabel('Cable colours')).toContainText('100 % of rating')
+  await page.reload()
+  await expect(page.getByRole('button', { name: /Key, cables coloured by/ })).toHaveAttribute('aria-expanded', 'true', { timeout: 30_000 })
+})
+
+test('panel edges move by keyboard and by drag, and the sizes survive a reload', async ({ page }) => {
+  await solved(page)
+  const edge = (name: string) => page.getByRole('separator', { name })
+  const width = async (l: ReturnType<typeof result>) => Math.round((await l.boundingBox())!.width)
+  expect(await width(result(page))).toBe(320)
+  await edge('Resize the result panel').focus()
+  await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft')
+  await expect(edge('Resize the result panel')).toHaveAttribute('aria-valuenow', '352')
+  await expect.poll(() => width(result(page))).toBe(352) // it eases to the new width
+  const box = (await edge('Resize the sidebar').boundingBox())!, x = box.x + box.width / 2, y = box.y + 200
+  await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 60, y, { steps: 5 }); await page.mouse.up()
+  await expect(edge('Resize the sidebar')).toHaveAttribute('aria-valuenow', '340')
+  const tall = (await page.getByRole('region', { name: 'Schedules' }).boundingBox())!.height
+  await edge('Resize the schedules').focus()
+  await page.keyboard.press('ArrowUp')
+  await expect.poll(async () => (await page.getByRole('region', { name: 'Schedules' }).boundingBox())!.height).toBe(tall + 16)
+  await page.reload()
+  await expect(edge('Resize the sidebar')).toHaveAttribute('aria-valuenow', '340', { timeout: 30_000 })
+  await expect(edge('Resize the result panel')).toHaveAttribute('aria-valuenow', '352')
+  await edge('Resize the result panel').dblclick() // back to the size it came with
+  await expect(edge('Resize the result panel')).toHaveAttribute('aria-valuenow', '320')
+})
+
+test('full screen leaves the drawing with its figures and the assistant on it, and comes back', async ({ page }) => {
+  await solved(page)
+  await page.getByRole('button', { name: 'Full screen' }).click()
+  for (const gone of [page.getByTestId('headline'), page.getByRole('button', { name: 'Export IFC' }), page.getByRole('tab', { name: 'Cable schedule' }), scenarios(page)]) await expect(gone).not.toBeInViewport()
+  const figures = page.getByTestId('figures')
+  await expect(figures).toContainText('Base design')
+  await expect(figures).toContainText('$3,916')
+  await expect(figures.getByRole('status')).toContainText('Proven optimal')
+  const plan = (await page.getByRole('img', { name: /Power and lighting layout/ }).boundingBox())!, view = page.viewportSize()!
+  expect([plan.width, plan.height]).toEqual([view.width, view.height])
+  const box = page.getByLabel('Describe a change') // the assistant floats over the drawing and still takes an instruction
+  await expect(box).toBeInViewport()
+  await box.fill('lighting drop under 2 %')
+  await expect(box).toHaveValue('lighting drop under 2 %')
+  expect(await serious(page)).toEqual([])
+  await page.getByRole('button', { name: 'Exit full screen' }).click()
+  await expect(page.getByTestId('headline')).toBeInViewport()
+  await expect(status(page)).toContainText('Proven optimal')
+  await expect(box).toHaveValue('lighting drop under 2 %') // the same assistant, not a second one
+})
+
+test('editing by hand: a load moved to another tray and a thinner cable both go through the checker', async ({ page }) => {
+  await solved(page)
+  const base = await figure(page, 'Build cost')
+  await page.getByRole('button', { name: 'Edit' }).click()
+  await expect(status(page)).toContainText('Edited by hand · meets the rules')
+  await expect(page.getByRole('tab', { name: '3D model' })).toBeDisabled() // the 3D view and the export show the solver's design
+  await expect(page.getByTestId('edit-delta')).toHaveText('same as the solver')
+
+  // Drag a load with two drop options onto the other one: the candidates show while it is held, and the drop re-routes it.
+  const at = async (sel: string) => { const b = (await page.locator(sel).boundingBox())!; return { x: b.x + b.width / 2, y: b.y + b.height / 2 } }
+  const load = await at('[data-grab="OP4-P"]')
+  await page.mouse.move(load.x, load.y); await page.mouse.down(); await page.mouse.move(load.x + 6, load.y + 6, { steps: 2 })
+  await expect(page.locator('[data-option]')).toHaveCount(1)
+  const target = await at('[data-option] circle')
+  await page.mouse.move(target.x, target.y, { steps: 8 }); await page.mouse.up()
+  await expect(page.getByTestId('edit-delta')).toHaveText(/^\+\$\d+ vs the solver$/)
+  await expect(page.locator('[data-gone]')).not.toHaveCount(0) // the run it left fades out in red
+  await expect(page.getByTestId('delta')).toContainText("vs the solver's design")
+  expect(await figure(page, 'Build cost')).toBeGreaterThan(base)
+  await page.getByRole('button', { name: 'Undo the last edit' }).click()
+  await expect(page.getByTestId('edit-delta')).toHaveText('same as the solver')
+
+  // The same move without a pointer: pick the load, then its other supply in the panel.
+  await page.getByRole('tab', { name: 'Loads' }).click()
+  await page.getByRole('row', { name: /^OP4-P/ }).click()
+  await result(page).getByRole('group', { name: 'Supply OP4-P from' }).getByRole('button').click()
+  await expect(page.getByTestId('edit-delta')).toHaveText(/^\+\$\d+ vs the solver$/)
+  await page.getByRole('button', { name: "Back to the solver's design" }).click()
+
+  // The heaviest feeder on the thinnest cable is cheaper and wrong, and the checker says so.
+  await page.getByRole('tab', { name: 'Cable schedule' }).click()
+  await page.getByRole('row', { name: /^C01/ }).click()
+  await page.getByRole('group', { name: 'Cable sizes' }).getByRole('button', { name: '2.5', exact: true }).click()
+  await expect(page.getByTestId('edit-delta')).toHaveText(/^−\$\d+ vs the solver$/)
+  await expect(page.getByTestId('violations')).toContainText('exceeds 24 A for 2.5 mm²')
+  await expect(status(page)).toContainText(/Edited by hand · \d+ violations?/)
+  expect(await serious(page)).toEqual([])
+
+  // A size dragged from the palette onto a run: the same change, by drag and drop.
+  await page.getByRole('button', { name: "Back to the solver's design" }).click()
+  const run = await page.locator('[data-edge="R|T0_3"]').evaluate((el: SVGPolylineElement) => {
+    const q = el.getPointAtLength(el.getTotalLength() / 2), m = el.getScreenCTM()!
+    return { x: q.x * m.a + m.e, y: q.y * m.d + m.f }
+  })
+  const chip = (await page.getByRole('group', { name: 'Cable sizes' }).getByRole('button', { name: '120', exact: true }).boundingBox())!
+  await page.mouse.move(chip.x + 10, chip.y + 10); await page.mouse.down(); await page.mouse.move(run.x, run.y, { steps: 10 }); await page.mouse.up()
+  await expect(page.getByTestId('edit-delta')).toHaveText(/^\+\$\d+ vs the solver$/)
+
+  await page.getByRole('button', { name: 'Done' }).click()
+  await expect(status(page)).toContainText('Proven optimal')
+  expect(await figure(page, 'Build cost')).toBe(base)
+})
+
 for (const view of ['Plan', '3D model']) {
   test(`has no serious accessibility violations on ${view}`, async ({ page }) => {
     await solved(page)
     await page.getByRole('tab', { name: view }).click()
-    const r = await new AxeBuilder({ page }).analyze()
-    const bad = r.violations.filter(v => v.impact === 'serious' || v.impact === 'critical')
-    expect(bad.map(v => `${v.id}: ${v.nodes.map(n => n.target).join(' ')}`)).toEqual([])
+    expect(await serious(page)).toEqual([])
   })
 }
 

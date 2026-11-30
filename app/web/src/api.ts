@@ -52,6 +52,10 @@ export const getFloor = (id: string) => fetch(`/api/floors/${id}`).then(r => jso
 
 export const solve = (req: SolveRequest, signal?: AbortSignal) => post('/api/solve', req, signal).then(r => json<Solution>(r))
 
+/** A design edited by hand, back from the same independent check and schedules as one of the solver's. */
+export const check = (req: { floor: string; rules: Rules; objective: Objective; arcs: Solved['design']['arcs'] }, signal?: AbortSignal) =>
+  post('/api/check', { ...req, arcs: req.arcs.map(a => [a.from, a.to, a.size_mm2]) }, signal).then(r => json<Solved>(r))
+
 export type SolveEvent = { type: 'design'; solution: Solved } | { type: 'bound'; point: TracePoint }
 
 /** The solve as it happens: each design the solver finds and each bound sample, then the final answer. */

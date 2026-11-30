@@ -2,6 +2,7 @@ import { ChevronDownIcon, ChevronUpIcon, DownloadIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { download, type BomLine, type Floor, type LoadResult, type Row, type Solved } from '../api'
 import { edgeKey, headroom, sizeColor, toCsv, usd } from '../cables'
+import { Splitter } from '../layout'
 import type { Selection } from '../Plan'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -62,9 +63,13 @@ function Sheet<T>({ cols, rows, id, kind, selected, onSelect, foot }: {
   )
 }
 
-type Props = { floor: Floor; solution: Solved | null; busy: boolean; selected: Selection; onSelect: (s: Selection) => void }
+type Props = {
+  floor: Floor; solution: Solved | null; busy: boolean; selected: Selection; onSelect: (s: Selection) => void
+  /** Open height on a wide screen, the user's to drag; `away` folds the whole panel out of sight. */
+  height: number; onHeight: (h: number) => void; away: boolean
+}
 
-export function Schedules({ floor, solution, busy, selected, onSelect }: Props) {
+export function Schedules({ floor, solution, busy, selected, onSelect, height, onHeight, away }: Props) {
   const [tab, setTab] = useState<Tab>('cables')
   const [open, setOpen] = useState(true)
   // A pick on the drawing brings its row into view, whichever sheet is open.
@@ -117,7 +122,10 @@ export function Schedules({ floor, solution, busy, selected, onSelect }: Props) 
     ? <div className="flex flex-col gap-2 p-3" aria-busy>{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-5 w-full" />)}</div>
     : <p className="p-3 text-muted-foreground">No design to schedule.</p>
   return (
-    <section aria-label="Schedules" className={cn('shrink-0 overflow-hidden border-t bg-background transition-[height] duration-200 ease-out', open ? 'h-80 lg:h-[272px]' : 'h-10')}>
+    <div className="relative shrink-0" inert={away}>
+    {open && !away && <Splitter pane="bottom" label="Resize the schedules" value={height} onChange={onHeight} className="top-0" />}
+    <section aria-label="Schedules" style={{ '--pane': `${height}px` } as React.CSSProperties}
+      className={cn('overflow-hidden border-t bg-background transition-[height] duration-200 ease-out', away ? 'h-0 border-t-0' : open ? 'h-80 lg:h-(--pane) lg:max-h-[calc(100svh-12rem)]' : 'h-10')}>
       <Tabs value={tab} onValueChange={v => { setTab(v as Tab); setOpen(true) }} className="h-full gap-0">
         <div className="flex h-10 shrink-0 items-center justify-between gap-1 pr-2 pl-1 sm:pl-3">
           <TabsList variant="line">
@@ -142,5 +150,6 @@ export function Schedules({ floor, solution, busy, selected, onSelect }: Props) 
         </TabsContent>
       </Tabs>
     </section>
+    </div>
   )
 }
