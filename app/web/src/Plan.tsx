@@ -23,6 +23,8 @@ type Props = {
   solution: Solved | null
   colorBy: ColorBy
   banned: Set<string>
+  /** Runs every design must keep, by edge key. */
+  pinned?: Set<string>
   selected: Selection
   onSelect: (s: Selection) => void
   onToggleBan: (a: string, b: string) => void
@@ -89,7 +91,7 @@ export function roomTags(floor: Floor) {
   })
 }
 
-export function Plan({ floor, solution, colorBy, banned, selected, onSelect, onToggleBan, edit }: Props) {
+export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSelect, onToggleBan, edit }: Props) {
   const { w, d } = floor.plate
   const host = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 0, h: 0 })
@@ -428,6 +430,18 @@ export function Plan({ floor, solution, colorBy, banned, selected, onSelect, onT
               <g key={`${k}:${r.size_mm2}`} className="tag-in" opacity={!focus || focus.has(k) ? 1 : 0.18} style={{ pointerEvents: 'none', transition: 'opacity 160ms ease', animationDelay: `${(depth.get(k) ?? 0) * 70 + 250}ms` }}>
                 <rect x={mx - tw / 2} y={Y(my) - 0.36} width={tw} height={0.72} rx={0.18} fill="#fff" stroke={tint(r)} strokeWidth={0.05} />
                 <text x={mx} y={Y(my)} fontSize={0.44} textAnchor="middle" dominantBaseline="central" fill={INK} style={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{label}</text>
+              </g>
+            )
+          })}
+
+          {/* a padlock on each run the user pinned */}
+          {pinned && [...used.values()].filter(r => pinned.has(edgeKey(r.from, r.to))).map(r => {
+            const k = edgeKey(r.from, r.to), [mx, my] = mid(floor.routes[k]), x = mx + 0.62, y = Y(my) - 0.62
+            return (
+              <g key={k} data-pin={k} className="tag-in" opacity={!focus || focus.has(k) ? 1 : 0.18} style={{ pointerEvents: 'none' }}>
+                <circle cx={x} cy={y} r={0.44} fill={INK} stroke="#fff" strokeWidth={0.07} />
+                <rect x={x - 0.18} y={y - 0.04} width={0.36} height={0.26} rx={0.05} fill="#fff" />
+                <path d={`M ${x - 0.1} ${y - 0.04} v -0.09 a 0.1 0.1 0 0 1 0.2 0 v 0.09`} fill="none" stroke="#fff" strokeWidth={0.06} />
               </g>
             )
           })}

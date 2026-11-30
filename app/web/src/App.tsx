@@ -1,7 +1,7 @@
-import { CircleAlertIcon, DownloadIcon, Maximize2Icon, Minimize2Icon, PencilIcon, RotateCcwIcon, Undo2Icon, WrenchIcon } from 'lucide-react'
+import { CircleAlertIcon, DownloadIcon, LockIcon, Maximize2Icon, Minimize2Icon, PencilIcon, RotateCcwIcon, Undo2Icon, WrenchIcon } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { check, download, getFloor, ifcBytes, solve, solveStream, type Assist, type Floor, type Objective, type Rules, type Solution, type Solved, type SolveRequest, type TracePoint } from './api'
+import { check, download, getFloor, ifcBytes, solve, solveStream, type Assist, type Floor, type Objective, type Pin, type Rules, type Solution, type Solved, type SolveRequest, type TracePoint } from './api'
 import { edgeKey, feedPath, usd, type ColorBy } from './cables'
 import { feedOptions, refeed, repair, type Arc } from './edit'
 import { Splitter, useLayout } from './layout'
@@ -152,6 +152,7 @@ export default function App() {
   // What the plan, the schedules and the figures show: the solver's design, or the user's edit of it.
   const shown = editing ? edits[edits.length - 1] ?? solved : solved
   const banned = useMemo(() => new Set(rules.banned_edges.map(([a, b]) => edgeKey(a, b))), [rules.banned_edges])
+  const pinned = useMemo(() => new Set(rules.pinned?.map(([a, b]) => edgeKey(a, b))), [rules.pinned])
   const toggleBan = useCallback((a: string, b: string) => setRules(r => {
     const k = edgeKey(a, b), on = r.banned_edges.some(e => edgeKey(e[0], e[1]) === k)
     return { ...r, banned_edges: on ? r.banned_edges.filter(e => edgeKey(e[0], e[1]) !== k) : [...r.banned_edges, [a, b]] }
@@ -224,6 +225,22 @@ export default function App() {
     setEdits([])
     // The edits come back only while nothing else has changed the design since.
     toast("Back to the solver's design", { action: { label: 'Undo', onClick: () => { if (editSeq.current === n) setEdits(was) } } })
+  }
+
+  // The runs placed by hand become a rule, in a scenario of their own beside the one they started from, and the solver
+  // optimises the rest around them. A run moved to another supply is pinned as a route, a run only resized at its
+  // size; a pin the edits undid is dropped.
+  const solveRest = () => {
+    if (!shown || !solved) return
+    const had = new Map(solved.design.arcs.map(a => [a.to, a])), now = new Map(shown.design.arcs.map(a => [a.to, a]))
+    const placed: Pin[] = shown.design.arcs.flatMap((a): Pin[] => {
+      const was = had.get(a.to)
+      return was?.from !== a.from ? [[a.from, a.to, null]] : was.size_mm2 !== a.size_mm2 ? [[a.from, a.to, a.size_mm2]] : []
+    })
+    const again = new Set(placed.map(p => p[1]))
+    const pins = [...(rules.pinned ?? []).filter(([u, v, s]) => !again.has(v) && now.get(v)?.from === u && (s == null || now.get(v)!.size_mm2 === s)), ...placed]
+    if (rules.pinned?.length) setRules(r => ({ ...r, pinned: pins }))
+    else add({ name: `${current.name}, pinned`, rules: { ...rules, pinned: pins }, objective })
   }
 
   const goFull = (on: boolean) => {
@@ -352,6 +369,12 @@ export default function App() {
                           <TooltipContent side="bottom">Upsize what the checker flagged</TooltipContent>
                         </Tooltip>
                       )}
+                      {edits.length > 0 && (
+                        <Tooltip>
+                          <TooltipTrigger asChild><Button variant="ghost" size="sm" onClick={solveRest}><LockIcon data-icon="inline-start" />Solve the rest</Button></TooltipTrigger>
+                          <TooltipContent side="bottom">Keep my runs, optimise the others</TooltipContent>
+                        </Tooltip>
+                      )}
                       <Tooltip>
                         <TooltipTrigger asChild><Button variant="ghost" size="icon-sm" aria-label="Undo the last edit" disabled={edits.length === 0} onClick={undo}><Undo2Icon /></Button></TooltipTrigger>
                         <TooltipContent side="bottom">Undo</TooltipContent>
@@ -366,7 +389,7 @@ export default function App() {
               )}
               {!floor ? <div className="flex size-full items-center justify-center" aria-busy><Spinner className="size-5 text-muted-foreground" /></div> : <>
                 <TabsContent value="plan" className="min-h-0">
-                  <Plan floor={floor} solution={cleared ? null : shown} colorBy={colorBy} banned={banned} selected={selected} onSelect={setSelected} onToggleBan={toggleBan} edit={byHand} />
+                  <Plan floor={floor} solution={cleared ? null : shown} colorBy={colorBy} banned={banned} pinned={pinned} selected={selected} onSelect={setSelected} onToggleBan={toggleBan} edit={byHand} />
                 </TabsContent>
                 <TabsContent value="3d" className="min-h-0">
                   <Suspense fallback={<div className="flex size-full items-center justify-center"><Spinner className="size-5 text-muted-foreground" /></div>}>

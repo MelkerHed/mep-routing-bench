@@ -394,6 +394,25 @@ for (const view of ['Plan', '3D model']) {
   })
 }
 
+test('solve the rest keeps a run placed by hand and proves the optimum around it', async ({ page }) => {
+  await solved(page)
+  const base = await figure(page, 'Build cost')
+  await page.getByRole('button', { name: 'Edit' }).click()
+  await page.getByRole('tab', { name: 'Loads' }).click()
+  await page.getByRole('row', { name: /^OP4-P/ }).click()
+  await result(page).getByRole('group', { name: 'Supply OP4-P from' }).getByRole('button').click()
+  await page.getByRole('button', { name: 'Solve the rest' }).click()
+  await expect(scenarios(page)).toContainText('Base design, pinned') // a scenario of its own: the base design stays the yardstick
+  await expect(status(page)).toContainText('Proven optimal', { timeout: 60_000 })
+  await expect(page.locator('[data-pin]')).toHaveCount(1)
+  await expect(page.getByTestId('violations')).toHaveCount(0) // the move overloaded four runs; the solver sized around it
+  expect(await figure(page, 'Build cost')).toBeGreaterThan(base)
+  await page.getByRole('button', { name: /^Unpin/ }).click()
+  await expect(page.locator('[data-pin]')).toHaveCount(0)
+  await expect(status(page)).toContainText('Proven optimal')
+  expect(await figure(page, 'Build cost')).toBe(base)
+})
+
 test('fits a phone screen without sideways scrolling', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')

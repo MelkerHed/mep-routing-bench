@@ -37,6 +37,8 @@ class Rules(BaseModel):
     banned_edges: list[tuple[str, str]] = Field(default_factory=list, max_length=200)
     min_size_mm2: float = Field(0, ge=0, le=120)
     vdrop_pct: Limits = Limits()
+    # Runs placed by hand that every design must keep: from, to, and the size when that was chosen too.
+    pinned: list[tuple[str, str, float | None]] = Field(default_factory=list, max_length=400)
 
 
 class SolveRequest(BaseModel):
@@ -60,6 +62,10 @@ def params(req) -> dict:  # a SolveRequest or a CheckRequest: a floor and its ru
     bad = [e for e in req.rules.banned_edges if frozenset(e) not in known]
     if bad:
         raise HTTPException(422, f"no such tray run: {bad[0][0]}-{bad[0][1]}")
+    sizes = {c["size_mm2"] for c in f["cables"]}
+    pins = req.rules.pinned
+    if any(frozenset((a, b)) not in known or s not in sizes | {None} for a, b, s in pins) or len({b for _, b, _ in pins}) < len(pins):
+        raise HTTPException(422, "A pinned run is not a run or a cable size of this floor, or a node is pinned to two supplies.")
     r = req.rules.model_dump()
     return {**f, **r, "banned_edges": [list(e) for e in r["banned_edges"]]}
 
@@ -76,9 +82,9 @@ ASKED = {"day": "", "n": 0}
 
 
 def key_of(req: SolveRequest) -> str:
-    """The cache key: the request with its excluded runs in one order, so one set of rules is solved once."""
+    """The cache key: the request with its excluded and pinned runs in one order, so one set of rules is solved once."""
     runs = sorted(tuple(sorted(e)) for e in req.rules.banned_edges)
-    return req.model_copy(update={"rules": req.rules.model_copy(update={"banned_edges": runs})}).model_dump_json()
+    return req.model_copy(update={"rules": req.rules.model_copy(update={"banned_edges": runs, "pinned": sorted(req.rules.pinned)})}).model_dump_json()
 
 
 def package(p: dict, req, r: dict, h: dict | None, trace: list) -> dict:
@@ -176,7 +182,7 @@ def _run(key: str, progress) -> dict:
         return {"status": "stopped", "design": None, "message": "The solve was stopped."}
     if not r["design"]:
         out = {"status": "infeasible" if r["status"] == "Infeasible" else r["status"], "design": None,
-               "message": "No radial design meets these rules. Relax a voltage-drop limit or allow an excluded tray run."}
+               "message": "No radial design meets these rules. Relax a voltage-drop limit, allow an excluded tray run or unpin a run."}
     else:
         if trace:  # close the trace on the final answer, so the chart ends where the result does
             trace.append([round(r["solver_seconds"], 2), r["cost_usd"], r.get("bound_usd")])

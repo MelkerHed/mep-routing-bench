@@ -39,7 +39,8 @@ def solve(p: dict, relax: bool = False, cuts: frozenset = CUTS, objective: str =
     start = a known feasible design (e.g. baselines/heuristic.py); HiGHS completes the continuous values and
     uses it as its first incumbent, so a time-limited run always returns at least that design.
     progress(event) is called while the solver works: {"seconds", "cost_usd", "bound_usd"} about ten times a second,
-    plus "design" whenever a cheaper design is found. Returning True from it stops the solve."""
+    plus "design" whenever a cheaper design is found. Returning True from it stops the solve.
+    p["pinned"] (optional) = [from, to, size or None] runs the design must lay, at that size when one is given."""
     banned = {frozenset(e) for e in p["banned_edges"]}
     rooms = p["rooms"]
     sizes = [c for c in p["cables"] if c["size_mm2"] >= p["min_size_mm2"]]
@@ -104,6 +105,11 @@ def solve(p: dict, relax: bool = False, cuts: frozenset = CUTS, objective: str =
         drop = sum(vdrop_pct(1.0, cab[k[2]]["r_ohm_km"], L, p["power_factor"], u0) * f[k] for k in ks)
         h.addConstr(u_var[b] - u_var[a] - drop + big_m * (1 - sum(y[k] for k in ks)) >= 0)
 
+    for u, v, s in p.get("pinned", ()):
+        ks = [k for k in y if k[:2] == (u, v) and s in (None, k[2])]
+        if not ks:  # the run is excluded, enters the riser, leaves a load, or is thinner than the smallest size allowed
+            return {"status": "Infeasible", "design": None, "cost_usd": None, "solver_seconds": 0.0}
+        h.addConstr(sum(y[k] for k in ks) == 1)
     if start and not relax:
         on = {(a["from"], a["to"], a["size_mm2"]) for a in start["arcs"]}
         idx = [v.index for v in y.values()]

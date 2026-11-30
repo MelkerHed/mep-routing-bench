@@ -113,6 +113,20 @@ export function RulesPanel({ floor, rules, setRules, objective, setObjective, on
         )}
       </section>
 
+      {rules.pinned && rules.pinned.length > 0 && (
+        <section className="flex flex-col gap-2">
+          <Heading>Pinned runs</Heading>
+          <ul className="flex flex-col gap-1">
+            {rules.pinned.map(([a, b, size]) => (
+              <li key={b} className="flex h-8 items-center justify-between rounded-md border bg-background pr-1 pl-2.5">
+                <button type="button" className="num flex-1 text-left hover:underline" onClick={() => onPick(edgeKey(a, b))}>{a} → {b}{size != null && <span className="text-muted-foreground"> · {size} mm²</span>}</button>
+                <Button variant="ghost" size="icon-xs" aria-label={`Unpin ${a} to ${b}`} onClick={() => setRules(r => ({ ...r, pinned: r.pinned?.filter(p => p[1] !== b) }))}><XIcon /></Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <Separator />
 
       <section className="flex flex-col gap-1">

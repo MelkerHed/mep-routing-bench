@@ -117,7 +117,7 @@ def test_assist_turns_the_answer_into_rules_the_solver_accepts(assistant):
     r = c.post("/api/assist", json={"instruction": "south feeder only, lighting under 2 %"})
     assert r.status_code == 200
     out = r.json()
-    assert out["rules"] == {"banned_edges": [["R", "T1_3"]], "min_size_mm2": 4, "vdrop_pct": {"lighting": 2, "power": 5}}
+    assert out["rules"] == {"banned_edges": [["R", "T1_3"]], "min_size_mm2": 4, "vdrop_pct": {"lighting": 2, "power": 5}, "pinned": []}
     assert out["objective"] == "lifetime" and out["name"] == "South feeder only" and out["cost_usd"] == 0.02
     assert c.post("/api/solve", json={"rules": out["rules"], "proof": False}).json()["verify"]["errors"] == []
     # The model may only name tray runs that exist, and it is shown the instruction and the current rules.
@@ -223,3 +223,20 @@ def test_a_design_edited_by_hand_gets_the_same_check_and_a_broken_tree_is_refuse
     assert c.post("/api/check", json={"arcs": arcs[1:]}).status_code == 422  # a load left without supply
     assert c.post("/api/check", json={"arcs": arcs + [arcs[0]]}).status_code == 422
     assert c.post("/api/check", json={"arcs": [["R", "nowhere", 4]]}).status_code == 422
+
+
+def test_pinned_runs_are_kept_and_the_rest_is_optimised_around_them(base):
+    fed = next(a for a in base["design"]["arcs"] if a["to"] == "OP4-P")
+    other = next(n for e in c.get("/api/floors/office_floor").json()["edges"] if "OP4-P" in e[:2] for n in e[:2] if n not in ("OP4-P", fed["from"]))
+    r = c.post("/api/solve", json={"rules": {"pinned": [[other, "OP4-P", None]]}}).json()  # the route, any size
+    assert r["status"] == "Optimal" and r["verify"]["errors"] == []
+    assert any(a["from"] == other and a["to"] == "OP4-P" for a in r["design"]["arcs"])
+    assert r["cost_usd"] > base["cost_usd"]  # the solver had the cheaper drop and took it; pinned away, it pays
+    feeder = next(a for a in base["design"]["arcs"] if a["from"] == "R")
+    r = c.post("/api/solve", json={"rules": {"pinned": [["R", feeder["to"], 120]]}}).json()  # the size as well
+    assert r["status"] == "Optimal" and {"from": "R", "to": feeder["to"], "size_mm2": 120} in r["design"]["arcs"]
+    # A pinned run the rules cannot have is no design, said plainly; a run the floor does not have is bad input.
+    cut = {"banned_edges": [["R", feeder["to"]]], "pinned": [["R", feeder["to"], None]]}  # excluded and pinned at once
+    assert c.post("/api/solve", json={"rules": cut}).json()["design"] is None
+    assert c.post("/api/solve", json={"rules": {"pinned": [["R", "XYZ", None]]}}).status_code == 422
+    assert c.post("/api/solve", json={"rules": {"pinned": [["R", feeder["to"], 3]]}}).status_code == 422

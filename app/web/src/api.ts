@@ -14,7 +14,9 @@ export type Floor = {
   rooms: Record<string, Load>; spaces: Space[]; cables: Cable[]
   walls: Wall[]; doors: Door[]; grid: { x: number[]; y: number[] }; routes: Record<string, Pt[]>; trays: Pt[][]
 }
-export type Rules = { banned_edges: [string, string][]; min_size_mm2: number; vdrop_pct: { lighting: number; power: number } }
+/** A run placed by hand that every design must keep, at that size when one is given. */
+export type Pin = [from: string, to: string, size_mm2: number | null]
+export type Rules = { banned_edges: [string, string][]; min_size_mm2: number; vdrop_pct: { lighting: number; power: number }; pinned?: Pin[] }
 export type Objective = 'build' | 'lifetime'
 export type Row = {
   ref: string; from: string; to: string; size_mm2: number; length_m: number; current_a: number; rating_a: number
