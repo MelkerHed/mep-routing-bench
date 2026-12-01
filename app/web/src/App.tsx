@@ -43,7 +43,8 @@ const longKey = (s: Pick<Scenario, 'rules' | 'objective'>) => JSON.stringify([s.
 const requestOf = (s: Scenario, long = ''): SolveRequest => ({ floor: FLOOR, rules: s.rules, objective: s.objective, time_limit: longKey(s) === long ? 60 : 20 })
 const summarize = (r: Solution): Summary => (r.design ? yardstick(r as Solved) : null)
 /** What another design is compared with: the figures the result panel puts a change beside. */
-const yardstick = (r: Solved) => ({ build: r.verify.cost_usd, life: r.verify.lifetime_usd, cable_m: r.cable_m, loss_w: r.verify.loss_w })
+const yardstick = (r: Solved) => ({ build: r.verify.cost_usd, life: r.verify.lifetime_usd, cable_m: r.cable_m, loss_w: r.verify.loss_w, tray_usd: r.tray_usd ?? 0,
+  cable_usd: r.bom.reduce((t, b) => t + b.cable_usd, 0), install_usd: r.bom.reduce((t, b) => t + b.install_usd, 0) })
 
 /** Scenarios survive a reload. Anything that is not the shape we wrote is ignored; the API validates the rules themselves. */
 function stored(): Book {
@@ -337,6 +338,7 @@ export default function App() {
 
   const busy = phase === 'solving'
   const pick = (id: string) => { setBook(b => ({ ...b, active: id })); setSelected(null) }
+  const pickLoad = (id: string) => setSelected({ kind: 'load', id })
   // The first scenario is the yardstick: every other one reads as a difference from it.
   const first = book.list[0], base = first.id === current.id ? undefined : summaries[JSON.stringify(requestOf(first, long))]
   const broken = shown?.verify.errors.length ?? 0, delta = shown && solved ? Math.round(headline(shown) - headline(solved)) : 0
@@ -462,9 +464,9 @@ export default function App() {
             <div inert={full} data-dim tabIndex={0} className={cn('flex flex-col gap-4 p-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset lg:min-h-0 lg:w-[calc(var(--pane)-1px)] lg:flex-1 lg:overflow-y-auto', full && 'max-lg:hidden')}>
               {floor && <Inspector floor={floor} solution={shown} selected={selected} banned={banned} onToggleBan={toggleBan} edit={byHand} />}
               {infeasible ? <p className="text-muted-foreground">No design under these rules.</p>
-                : editing && solved ? <ResultPanel manual solution={shown} stale={false} proving={false} trace={[]} baseline={{ name: "the solver's design", ...yardstick(solved) }} />
+                : editing && solved ? <ResultPanel manual solution={shown} stale={false} proving={false} trace={[]} baseline={{ name: "the solver's design", ...yardstick(solved) }} floor={floor} onPick={pickLoad} picked={selected?.kind === 'load' ? selected.id : undefined} />
                 : <ResultPanel solution={solved} stale={busy && solved != null} proving={phase === 'proving'} trace={phase === 'done' ? solved?.trace ?? [] : trace} onReplay={replay} baseline={base ? { name: first.name, ...base } : undefined}
-                    onMore={long === longKey(current) ? undefined : () => setLong(longKey(current))} onPeek={peekAt} />}
+                    onMore={long === longKey(current) ? undefined : () => setLong(longKey(current))} onPeek={peekAt} floor={floor} onPick={pickLoad} picked={selected?.kind === 'load' ? selected.id : undefined} />}
             </div>
             {floor && <Assistant floor={floor} rules={rules} objective={objective} log={book.list.filter(s => s.ask)} active={current.id} onApply={applyAssist} onSelect={pick} floating={full} />}
           </aside>

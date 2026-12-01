@@ -11,6 +11,10 @@ export function strokeFor(size: number): number {
   return 0.09 + Math.sqrt(size) * 0.022
 }
 
+/** How thick a cable is drawn beside its figures, in pixels: the diameter goes with the square root of the cross-section,
+ *  so 120 mm² is about seven times as thick as 2.5 mm². */
+export const thick = (size: number) => Math.max(2, 2 * Math.sqrt(size / 2.5))
+
 export const edgeKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`)
 
 export function usd(n: number | null | undefined, digits = 0): string {

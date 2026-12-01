@@ -181,7 +181,7 @@ test('a room shows what feeds it under the pointer, and a click selects it', asy
 
 test('the cost split adds up to the lifetime cost', async ({ page }) => {
   await solved(page)
-  const parts = (await page.getByTestId('cost-split').locator('dd').allInnerTexts()).map(money)
+  const parts = (await page.getByTestId('cost-split').locator('[data-part]').allInnerTexts()).map(money)
   expect(parts).toHaveLength(3)
   expect(Math.abs(parts[0] + parts[1] + parts[2] - await figure(page, 'Lifetime cost'))).toBeLessThanOrEqual(2) // each part is rounded
 })
@@ -241,7 +241,7 @@ test('the lifetime objective upsizes cables: higher build cost, lower lifetime c
   await solved(page)
   const [build, life] = [await figure(page, 'Build cost'), await figure(page, 'Lifetime cost')]
   await page.getByRole('radio', { name: 'Lifetime cost' }).click()
-  await expect(result(page).getByText('Cable and installation')).toBeVisible({ timeout: 80_000 }) // the build cost is now a tile
+  await expect(result(page).getByText('25 yr, present value')).toBeVisible({ timeout: 80_000 }) // the build cost is now a line under the headline
   await expect(status(page)).toContainText(/Proven optimal|Best found/, { timeout: 80_000 })
   expect(await figure(page, 'Build cost')).toBeGreaterThan(build)
   expect(await figure(page, 'Lifetime cost')).toBeLessThan(life)
@@ -249,6 +249,17 @@ test('the lifetime objective upsizes cables: higher build cost, lower lifetime c
   await at.focus(); await at.press('Home')
   await expect(at).toHaveAttribute('aria-valuetext', /^0\.0 s: /)
   await at.blur()
+  const year = page.getByLabel('Year', { exact: true }) // money over the years reads the same way: built on day one, losses after
+  await year.focus(); await year.press('Home')
+  await expect(year).toHaveAttribute('aria-valuetext', `Year 0: $${(await figure(page, 'Build cost')).toLocaleString('en-US')}`)
+  await year.blur()
+  const load = page.getByLabel('Load, by voltage drop') // and the voltage along the cables: Enter finds the load on the plan
+  await load.focus(); await load.press('Home')
+  const id = (await load.getAttribute('aria-valuetext'))!.split(':')[0]
+  await load.press('Enter')
+  await expect(result(page).getByText('Demand')).toBeVisible()
+  await expect(page.getByTestId('drop-tree')).toContainText(id) // the drawing keeps reading the load that is selected
+  await load.blur()
   if (await page.getByTestId('gap').count()) { // out of time without a proof: the solver can be given a minute
     const longer = page.waitForRequest(r => r.url().endsWith('/api/solve/stream') && r.postDataJSON().time_limit === 60)
     await page.getByRole('button', { name: 'Keep solving' }).click()

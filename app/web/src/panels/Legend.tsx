@@ -1,7 +1,7 @@
 import { useRef } from 'react'
 import { ChevronUpIcon, MinusIcon } from 'lucide-react'
 import type { Floor, Solved } from '../api'
-import { nearRating, RAMP, headroom, scaleOf, sizeColor, type ColorBy } from '../cables'
+import { nearRating, RAMP, headroom, scaleOf, sizeColor, thick, type ColorBy } from '../cables'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
@@ -41,7 +41,7 @@ export function Legend({ floor, solution, colorBy, onColorBy, open, onOpen, clas
             <div className="flex justify-between text-muted-foreground"><span>mm²</span><span>laid</span></div>
             {solution.bom.map(b => (
               <div key={b.size_mm2} className="flex items-center gap-2">
-                <span className="h-1.5 w-4 rounded-full" style={{ background: sizeColor(b.size_mm2, floor.cables) }} />{b.size_mm2}
+                <span className="flex h-3.5 w-4 items-center"><span className="w-full rounded-xs" style={{ height: thick(b.size_mm2), background: sizeColor(b.size_mm2, floor.cables) }} /></span>{b.size_mm2}
                 <span className="ml-auto text-muted-foreground">{b.length_m.toFixed(0)} m</span>
               </div>
             ))}

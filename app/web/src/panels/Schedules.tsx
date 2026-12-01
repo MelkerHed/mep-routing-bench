@@ -1,7 +1,7 @@
 import { ChevronDownIcon, ChevronUpIcon, DownloadIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { download, type BomLine, type Floor, type LoadResult, type Row, type Solved } from '../api'
-import { edgeKey, headroom, sizeColor, toCsv, usd } from '../cables'
+import { edgeKey, headroom, sizeColor, thick, toCsv, usd } from '../cables'
 import { Splitter } from '../layout'
 import type { Selection } from '../Plan'
 import { Button } from '@/components/ui/button'
@@ -75,7 +75,8 @@ export function Schedules({ floor, solution, busy, selected, onSelect, height, o
   // A pick on the drawing brings its row into view, whichever sheet is open.
   useEffect(() => { if (selected?.kind === 'load') setTab('loads'); else if (selected?.kind === 'arc') setTab('cables') }, [selected])
 
-  const swatch = (size: number) => <span className="h-1.5 w-4 shrink-0 rounded-full" style={{ background: sizeColor(size, floor.cables) }} />
+  // A piece of the cable itself: its colour on the plan, at its thickness beside the other sizes.
+  const swatch = (size: number) => <span className="flex h-3.5 w-4 shrink-0 items-center"><span className="w-full rounded-xs" style={{ height: thick(size), background: sizeColor(size, floor.cables) }} /></span>
   const cables: Col<Row>[] = [
     { head: 'Ref', text: true, value: r => r.ref, cell: r => <span className="num inline-flex items-center gap-2 font-medium">{swatch(r.size_mm2)}{r.ref}</span> },
     { head: 'From', text: true, value: r => r.from },
