@@ -359,7 +359,7 @@ export default function App() {
       <AppSidebar floor={floor} scenarios={book.list} active={current} summaryOf={s => summaries[JSON.stringify(requestOf(s, long))]}
         onSelect={pick}
         onAdd={() => add({ name: `Copy of ${current.name}`.slice(0, 40), rules, objective })} onDelete={remove}
-        setRules={setRules} setObjective={setObjective} onAllow={toggleBan} onPick={id => setSelected({ kind: 'edge', id })} onLoad={pickLoad} onDraw={draw} />
+        setRules={setRules} setObjective={setObjective} onAllow={toggleBan} onPick={id => setSelected({ kind: 'edge', id })} onLoad={pickLoad} onDraw={draw} used={shown?.bom.filter(b => b.length_m > 0).map(b => b.size_mm2)} />
       <SidebarInset className="min-w-0 lg:h-svh">
         {!full && <SidebarSplitter value={layout.left} onChange={left => setLayout({ left })} />}
         <header inert={full} data-dim className={cn('flex h-12 shrink-0 items-center gap-2 overflow-hidden border-b pr-4 pl-2 transition-[height,opacity,filter] duration-200 ease-out', full && 'h-0 border-b-0')}>

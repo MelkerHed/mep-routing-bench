@@ -239,6 +239,16 @@ test('the design basis draws the supply and the load, and a circuit picked there
   await expect(basis).toContainText('Comms room lighting')
   await circuit.press('Enter')
   await expect(page.getByLabel('Selected load')).toContainText('COM-L')
+  // The catalogue to scale, the sizes this design lays filled in; and what a later dollar is worth today.
+  const size = page.getByLabel('Cable size in the catalogue')
+  await size.focus()
+  await expect(size).toHaveAttribute('aria-valuetext', '2.5 mm²: 24 A · $2.00/m, laid in this design')
+  await expect(page.getByTestId('catalogue')).toContainText('2.5 mm² Cu')
+  await page.getByRole('tab', { name: 'Bill of materials' }).click()
+  await expect(page.getByTestId('catalogue').locator('[data-used]')).toHaveCount(await page.getByRole('row', { name: /mm² Cu/ }).count())
+  const year = page.getByLabel('Year a dollar is lost in')
+  await year.focus()
+  await expect(year).toHaveAttribute('aria-valuetext', 'Year 1: $0.95 today')
 })
 
 test('the board is its ways: each feeder with the current it carries, and a way picked there is selected', async ({ page }) => {

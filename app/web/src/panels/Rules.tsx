@@ -1,8 +1,9 @@
 import { RotateCcwIcon, XIcon } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import type { Floor, Objective, Rules } from '../api'
-import { edgeKey, usd } from '../cables'
+import type { Cable, Floor, Objective, Rules } from '../api'
+import { edgeKey, sizeColor, usd } from '../cables'
 import { wave } from '../figures'
+import { Piece } from './Figures'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
@@ -23,6 +24,7 @@ type Props = {
   onAllow: (a: string, b: string) => void
   onPick: (edge: string) => void
   onLoad?: (id: string) => void
+  used?: number[]
   onDraw: (tray: [string, string]) => void
 }
 
@@ -63,6 +65,59 @@ function Limit({ id, label, value, volts, onCommit }: { id: string; label: strin
   )
 }
 
+/** The line over a drawing in the sidebar: what it shows, or what is under the pointer. */
+function Read({ k, v }: { k: string; v: string }) {
+  return <div className="flex items-baseline justify-between gap-4 py-1"><span className="truncate text-muted-foreground">{k}</span><span className="num shrink-0">{v}</span></div>
+}
+
+/** What the solver chooses from: every size in the catalogue as its conductor's cross-section, to scale, the ones this
+ *  design lays filled in. Point to read what a size carries and costs. */
+function Catalogue({ cables, used = [] }: { cables: Cable[]; used?: number[] }) {
+  const [i, setI] = useState<number | null>(null)
+  const c = i == null ? null : cables[i], top = cables[cables.length - 1].size_mm2
+  // The size whose disc is nearest the pointer: the small ones are too small to hit.
+  const near = (e: React.PointerEvent<HTMLDivElement>) => {
+    const mids = [...e.currentTarget.querySelectorAll('[data-size]')].map(el => { const r = el.getBoundingClientRect(); return r.left + r.width / 2 })
+    return mids.reduce((best, x, k) => (Math.abs(x - e.clientX) < Math.abs(mids[best] - e.clientX) ? k : best), 0)
+  }
+  const say = (x: Cable) => `${x.amp_a} A · ${usd(x.cost_usd_m, 2)}/m`
+  return (
+    <div data-testid="catalogue">
+      <Read k={c ? `${c.size_mm2} mm² Cu` : 'Cable sizes'} v={c ? say(c) : `${cables[0].size_mm2}–${top} mm² Cu`} />
+      <div className="relative mb-1 flex h-7 cursor-crosshair items-center justify-between rounded-sm select-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50"
+        onPointerMove={e => setI(near(e))} onPointerLeave={() => setI(null)}>
+        {cables.map(x => {
+          const d = Math.max(4, 28 * Math.sqrt(x.size_mm2 / top)), on = used.includes(x.size_mm2)
+          return <span key={x.size_mm2} data-size={x.size_mm2} data-used={on || undefined} aria-hidden className={cn('shrink-0 rounded-full border transition-opacity duration-150', !on && 'border-foreground/25', c && c !== x && 'opacity-30')}
+            style={{ width: d, height: d, ...(on && { background: sizeColor(x.size_mm2, cables), borderColor: sizeColor(x.size_mm2, cables) }) }} />
+        })}
+        <input type="range" className="sr-only" aria-label="Cable size in the catalogue" min={0} max={cables.length - 1} value={i ?? 0}
+          aria-valuetext={`${cables[i ?? 0].size_mm2} mm²: ${say(cables[i ?? 0])}, ${used.includes(cables[i ?? 0].size_mm2) ? 'laid' : 'not laid'} in this design`}
+          onFocus={() => setI(v => v ?? 0)} onChange={e => setI(+e.target.value)} onBlur={() => setI(null)} />
+      </div>
+    </div>
+  )
+}
+
+/** What a later dollar is worth: each year's losses weigh less in today's money, which is why the cost of a design
+ *  climbs more slowly every year. One bar a year, as tall as a dollar lost that year counts today. */
+function Worth({ years, rate }: { years: number; rate: number }) {
+  const [t, setT] = useState<number | null>(null)
+  const w = (y: number) => (1 + rate) ** -y
+  return (
+    <div data-testid="worth">
+      <Read k={t ? `A dollar lost in year ${t}` : 'Losses valued'} v={t ? `${usd(w(t), 2)} today` : `${years} yr at ${+(rate * 100).toFixed(1)} %`} />
+      <div className="relative mb-1 flex h-4 cursor-crosshair items-end gap-px rounded-sm select-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50"
+        onPointerMove={e => { const r = e.currentTarget.getBoundingClientRect(); setT(Math.max(1, Math.min(years, Math.ceil((e.clientX - r.left) / r.width * years)))) }}
+        onPointerLeave={() => setT(null)}>
+        {Array.from({ length: years }, (_, k) => <span key={k} aria-hidden className={cn('flex-1 rounded-t-xs bg-warn/60 transition-opacity duration-150', t && t !== k + 1 && 'opacity-40')} style={{ height: `${w(k + 1) * 100}%` }} />)}
+        <input type="range" className="sr-only" aria-label="Year a dollar is lost in" min={1} max={years} value={t ?? 1} aria-valuetext={`Year ${t ?? 1}: ${usd(w(t ?? 1), 2)} today`}
+          onFocus={() => setT(v => v ?? 1)} onChange={e => setT(+e.target.value)} onBlur={() => setT(null)} />
+      </div>
+    </div>
+  )
+}
+
 // The colours the three line conductors carry under IEC 60445: brown, black, grey.
 const LINES: [string, number][] = [['#9aa0aa', 240], ['#1f2328', 120], ['#8a5a3c', 0]]
 
@@ -94,10 +149,7 @@ function Demand({ floor, onLoad }: { floor: Floor; onLoad?: (id: string) => void
   const at = (e: React.PointerEvent | React.MouseEvent) => { const r = e.currentTarget.getBoundingClientRect(); return under(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))) }
   return (
     <div data-testid="demand">
-      <div className="flex items-baseline justify-between gap-4 py-1">
-        <span className="truncate text-muted-foreground">{id ? say(id) : 'Connected load'}</span>
-        <span className="num shrink-0">{l ? l.kw : total.toFixed(1)} kW</span>
-      </div>
+      <Read k={id ? say(id) : 'Connected load'} v={`${l ? l.kw : total.toFixed(1)} kW`} />
       <div className="relative mb-1 flex h-3 cursor-pointer items-center gap-0.5 rounded-sm select-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50"
         onPointerMove={e => setI(at(e))} onPointerLeave={() => setI(null)} onClick={e => onLoad?.(ids[at(e)])}>
         {rooms.map(r => (
@@ -113,7 +165,7 @@ function Demand({ floor, onLoad }: { floor: Floor; onLoad?: (id: string) => void
   )
 }
 
-export function RulesPanel({ floor, rules, setRules, objective, setObjective, onAllow, onPick, onLoad, onDraw }: Props) {
+export function RulesPanel({ floor, rules, setRules, objective, setObjective, onAllow, onPick, onLoad, used, onDraw }: Props) {
   const open = Object.entries(floor.tray_options).filter(([k, o]) => o.why === null && !floor.routes[k]) // where a tray can still be drawn
   const changed = JSON.stringify(rules) !== JSON.stringify(DEFAULT_RULES)
   return (
@@ -144,7 +196,7 @@ export function RulesPanel({ floor, rules, setRules, objective, setObjective, on
               <SelectContent>
                 <SelectGroup>
                   <SelectItem value="0">Any size</SelectItem>
-                  {floor.cables.slice(0, 6).map(c => <SelectItem key={c.size_mm2} value={String(c.size_mm2)}>{c.size_mm2} mm²</SelectItem>)}
+                  {floor.cables.slice(0, 6).map(c => <SelectItem key={c.size_mm2} value={String(c.size_mm2)}><span className="flex items-center gap-2"><Piece size={c.size_mm2} cables={floor.cables} />{c.size_mm2} mm²</span></SelectItem>)}
                 </SelectGroup>
               </SelectContent>
             </Select>
@@ -224,12 +276,14 @@ export function RulesPanel({ floor, rules, setRules, objective, setObjective, on
         <Demand floor={floor} onLoad={onLoad} />
         <dl>
           <Fact k="Circuits" v={Object.keys(floor.rooms).length} />
-          <Fact k="Cable sizes" v={`${floor.cables[0].size_mm2}–${floor.cables.at(-1)!.size_mm2} mm² Cu`} />
+        </dl>
+        <Catalogue cables={floor.cables} used={used} />
+        <dl>
           <Fact k="Installation" v={`$${floor.install_usd_m}/m`} />
           {/* What the lifetime cost assumes: the price of a lost kilowatt-hour, the hours a year at full load, and the discounting. */}
           <Fact k="Energy" v={`$${floor.economics.energy_usd_kwh}/kWh, ${floor.economics.loss_hours_per_year.toLocaleString('en-US')} h/yr`} />
-          <Fact k="Losses valued" v={`${floor.economics.years} yr at ${+(floor.economics.discount_rate * 100).toFixed(1)} %`} />
         </dl>
+        <Worth years={floor.economics.years} rate={floor.economics.discount_rate} />
       </section>
     </div>
   )

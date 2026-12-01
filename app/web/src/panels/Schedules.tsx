@@ -1,7 +1,7 @@
 import { ChevronDownIcon, ChevronUpIcon, DownloadIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { download, type BomLine, type Floor, type LoadResult, type Row, type Solved } from '../api'
-import { edgeKey, headroom, toCsv, usd } from '../cables'
+import { edgeKey, headroom, measure, ramp, RAMP, scaleOf, toCsv, usd } from '../cables'
 import { Splitter } from '../layout'
 import type { Selection } from '../Plan'
 import { Piece } from './Figures'
@@ -77,6 +77,7 @@ export function Schedules({ floor, solution, busy, selected, onSelect, height, o
   useEffect(() => { if (selected?.kind === 'load') setTab('loads'); else if (selected?.kind === 'arc') setTab('cables') }, [selected])
 
   const swatch = (size: number) => <Piece size={size} cables={floor.cables} />
+  const heat = solution ? scaleOf(solution.rows, solution.loads.map(l => l.limit_pct)) : { drop: 1, loss: 1 }
   const cables: Col<Row>[] = [
     { head: 'Ref', text: true, value: r => r.ref, cell: r => <span className="num inline-flex items-center gap-2 font-medium">{swatch(r.size_mm2)}{r.ref}</span> },
     { head: 'From', text: true, value: r => r.from },
@@ -88,7 +89,11 @@ export function Schedules({ floor, solution, busy, selected, onSelect, height, o
     { head: 'Loaded %', value: r => Math.round((r.current_a / r.rating_a) * 100), cell: r => <Bar used={r.current_a / r.rating_a} /> },
     { head: 'Drop %', value: r => r.drop_pct.toFixed(3) },
     { head: 'Riser %', value: r => r.drop_from_riser_pct.toFixed(3) },
-    { head: 'Loss W', value: r => r.loss_w.toFixed(1) },
+    // Heat, on the ramp the plan uses for losses: how much this run sheds per metre beside the lossiest one.
+    { head: 'Loss W', value: r => r.loss_w.toFixed(1), cell: r => {
+      const m = Math.min(1, measure('loss', r, heat))
+      return <span className="inline-flex items-center justify-end gap-2"><span className="h-1 w-10 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full" style={{ width: `${m * 100}%`, background: ramp(RAMP.loss, m) }} /></span><span className="w-10">{r.loss_w.toFixed(1)}</span></span>
+    } },
   ]
   const loads: Col<LoadResult>[] = [
     { head: 'Load', text: true, value: r => r.id, cell: r => <span className="num font-medium">{r.id}</span> },
