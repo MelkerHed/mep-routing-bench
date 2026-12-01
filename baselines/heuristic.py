@@ -27,6 +27,8 @@ def arcs(p: dict) -> nx.DiGraph:
         for u, v in ((a, b), (b, a)):
             if v != p["riser"] and u not in p["rooms"]:
                 g.add_edge(u, v, weight=L)
+    for u, v, _ in p.get("pinned", ()):  # a pinned run is the only way into its far end
+        g.remove_edges_from([e for e in list(g.in_edges(v)) if e[0] != u])
     return g
 
 

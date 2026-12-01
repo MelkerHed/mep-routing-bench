@@ -8,3 +8,6 @@ pandas
 ifcopenshell
 matplotlib
 tabulate
+fastapi
+uvicorn
+httpx

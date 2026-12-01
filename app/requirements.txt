@@ -1,0 +1,8 @@
+# What the app's server imports. The repo's requirements.txt adds what the benchmark, report and tests need.
+highspy>=1.16
+networkx>=3
+anthropic>=2.14
+langfuse>=5.2
+ifcopenshell
+fastapi
+uvicorn

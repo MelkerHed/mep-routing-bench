@@ -33,11 +33,15 @@ TANGENTS = 32
 
 
 def solve(p: dict, relax: bool = False, cuts: frozenset = CUTS, objective: str = "build",
-          time_limit: float | None = None, start: dict | None = None) -> dict:
+          time_limit: float | None = None, start: dict | None = None, progress=None) -> dict:
     """relax=True solves the LP relaxation. cuts picks the valid inequalities of paper/02-formulation.qmd.
     objective="lifetime" adds the present value of Joule losses (eq. 2.10), with f^2 under-estimated by tangents.
     start = a known feasible design (e.g. baselines/heuristic.py); HiGHS completes the continuous values and
-    uses it as its first incumbent, so a time-limited run always returns at least that design."""
+    uses it as its first incumbent, so a time-limited run always returns at least that design.
+    progress(event) is called while the solver works: {"seconds", "cost_usd", "bound_usd"} about ten times a second,
+    plus "design" whenever a cheaper design is found. Returning True from it stops the solve.
+    p["pinned"] (optional) = [from, to, size or None] runs the design must lay, at that size when one is given.
+    p["extra_usd"] (optional) = {"a|b": usd} a fixed cost paid once when a cable is laid on that run, e.g. a new tray."""
     banned = {frozenset(e) for e in p["banned_edges"]}
     rooms = p["rooms"]
     sizes = [c for c in p["cables"] if c["size_mm2"] >= p["min_size_mm2"]]
@@ -47,6 +51,7 @@ def solve(p: dict, relax: bool = False, cuts: frozenset = CUTS, objective: str =
     big_m = max(p["vdrop_pct"].values())
     total = sum(demand.values())
     u0 = p["voltage_v"] / math.sqrt(3)
+    extra = p.get("extra_usd", {})
 
     h = highspy.Highs()
     h.setOptionValue("output_flag", False)
@@ -57,7 +62,7 @@ def solve(p: dict, relax: bool = False, cuts: frozenset = CUTS, objective: str =
     for u, v, L in arcs:
         for c in sizes:
             k = (u, v, c["size_mm2"])
-            cost = L * (c["cost_usd_m"] + p["install_usd_m"])
+            cost = L * (c["cost_usd_m"] + p["install_usd_m"]) + extra.get("|".join(sorted((u, v))), 0.0)
             y[k] = h.addVariable(lb=0, ub=1, obj=cost) if relax else h.addBinary(obj=cost)
             cap = min(c["amp_a"], total) if "cap" in cuts else c["amp_a"]
             f[k] = h.addVariable(lb=0, ub=cap)
@@ -102,11 +107,36 @@ def solve(p: dict, relax: bool = False, cuts: frozenset = CUTS, objective: str =
         drop = sum(vdrop_pct(1.0, cab[k[2]]["r_ohm_km"], L, p["power_factor"], u0) * f[k] for k in ks)
         h.addConstr(u_var[b] - u_var[a] - drop + big_m * (1 - sum(y[k] for k in ks)) >= 0)
 
+    for u, v, s in p.get("pinned", ()):
+        ks = [k for k in y if k[:2] == (u, v) and s in (None, k[2])]
+        if not ks:  # the run is excluded, enters the riser, leaves a load, or is thinner than the smallest size allowed
+            return {"status": "Infeasible", "design": None, "cost_usd": None, "solver_seconds": 0.0}
+        h.addConstr(sum(y[k] for k in ks) == 1)
     if start and not relax:
         on = {(a["from"], a["to"], a["size_mm2"]) for a in start["arcs"]}
         idx = [v.index for v in y.values()]
         h.setSolution(len(idx), np.array(idx, dtype=np.int32), np.array([float(k in on) for k in y], dtype=np.float64))
     t0 = time.perf_counter()
+    if progress and not relax:
+        last = [0.0]
+
+        def report(e, design=None):
+            d, t = e.data_out, time.perf_counter() - t0
+            if design is None and (t - last[0] < 0.1 or not math.isfinite(d.mip_dual_bound)):
+                return
+            last[0] = t
+            cost = d.objective_function_value if design else d.mip_primal_bound
+            if progress({"seconds": round(t, 2), "cost_usd": round(cost, 2) if math.isfinite(cost) else None,
+                         "bound_usd": round(d.mip_dual_bound, 2) if math.isfinite(d.mip_dual_bound) else None,
+                         **({"design": design} if design else {})}):
+                e.interrupt()
+
+        def improved(e):  # the callback's solution is indexed by column, like the y variables
+            x = e.data_out.mip_solution
+            report(e, {"arcs": [{"from": k[0], "to": k[1], "size_mm2": k[2]} for k, v in y.items() if x[v.index] > 0.5]})
+
+        h.cbMipImprovingSolution.subscribe(improved)
+        h.cbMipInterrupt.subscribe(report)
     h.minimize()
     seconds = time.perf_counter() - t0
     status = h.modelStatusToString(h.getModelStatus())
