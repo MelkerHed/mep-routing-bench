@@ -170,6 +170,9 @@ export function RulesPanel({ floor, rules, setRules, objective, setObjective, on
           <Fact k="Circuits" v={Object.keys(floor.rooms).length} />
           <Fact k="Cable sizes" v={`${floor.cables[0].size_mm2}–${floor.cables.at(-1)!.size_mm2} mm² Cu`} />
           <Fact k="Installation" v={`$${floor.install_usd_m}/m`} />
+          {/* What the lifetime cost assumes: the price of a lost kilowatt-hour, the hours a year at full load, and the discounting. */}
+          <Fact k="Energy" v={`$${floor.economics.energy_usd_kwh}/kWh, ${floor.economics.loss_hours_per_year.toLocaleString('en-US')} h/yr`} />
+          <Fact k="Losses valued" v={`${floor.economics.years} yr at ${+(floor.economics.discount_rate * 100).toFixed(1)} %`} />
         </dl>
       </section>
     </div>

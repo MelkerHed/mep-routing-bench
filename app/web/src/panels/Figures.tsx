@@ -69,7 +69,9 @@ export function Ends({ children }: { children: React.ReactNode }) {
 
 /** What money looks like here: the build cost paid on day one, then the losses adding up year after year, in today's
  *  money. The dashed line is the design it is compared with; where the two cross, a dearer build has paid for itself. */
-export function CostCurve({ now, was, econ }: { now: Cost; was?: Cost & { name: string }; econ: Econ }) {
+export function CostCurve({ now, was, econ, lead }: { now: Cost; was?: Cost & { name: string }; econ: Econ
+  /** The figure already in the panel's headline: the chart does not say it a second time. */
+  lead?: number }) {
   const W = 280, H = 72, N = econ.years
   const [yr, setYr] = useState<number | null>(null)
   const top = Math.max(now.life, was?.life ?? 0) || 1
@@ -84,7 +86,7 @@ export function CostCurve({ now, was, econ }: { now: Cost; was?: Cost & { name: 
       <Plot h={H} line={yr == null ? undefined : x(t) / W}
         dots={yr != null ? [at(a, 'bg-foreground'), ...(b != null ? [at(b, 'bg-muted-foreground')] : [])]
           : back != null ? [{ x: back / N, y: y(spentBy(now, back, econ)) / H, tone: 'bg-foreground' }] : []}
-        labels={[{ v: a, text: usd(a), tone: 'font-medium text-foreground' }, ...(b != null ? [{ v: b, text: usd(b) }] : [])].sort((p, q) => q.v - p.v).map(l => ({ ...l, y: y(l.v) / H }))}
+        labels={[...(yr == null && lead != null && Math.round(lead) === Math.round(a) ? [] : [{ v: a, text: usd(a), tone: 'font-medium text-foreground' }]), ...(b != null ? [{ v: b, text: usd(b) }] : [])].sort((p, q) => q.v - p.v).map(l => ({ ...l, y: y(l.v) / H }))}
         range={{ label: 'Year', max: N, value: t, set: setYr, text: `Year ${t}: ${usd(a)}${b != null ? `, ${was!.name} ${usd(b)}` : ''}` }}
         onPoint={p => setYr(p && Math.round(p.x * N))}>
         <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="block size-full overflow-visible" role="img"

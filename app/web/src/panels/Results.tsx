@@ -84,7 +84,7 @@ function Convergence({ trace, note, checked, onPeek }: ChartProps) {
         </span>
         <span>{t != null ? `${p.t.toFixed(1)} s` : note}</span>
       </Ends>
-      {gap != null && <dl data-testid="gap"><Line k="Gap to bound" v={usd(gap)} d={`${(gap / cost! * 100).toFixed(gap / cost! < 0.1 ? 1 : 0)} %`} /></dl>}
+      {gap != null && <dl data-testid="gap"><Line k="Left to prove" v={usd(gap)} d={`${(gap / cost! * 100).toFixed(gap / cost! < 0.1 ? 1 : 0)} %`} /></dl>}
     </figure>
   )
 }
@@ -127,35 +127,33 @@ export function ResultPanel({ solution, stale, proving, trace, onReplay, baselin
   const beside = (value: number, was: number | undefined, say: (abs: number) => string, alone?: string) => (compared && was != null ? change(value, was, say) ?? 'same' : alone)
   const money = (value: number, was: number | undefined) => beside(value, was, a => usd(a), `${Math.round(value / cost.life * 100)} %`)
   const kw = solution.loads.reduce((t, l) => t + l.kw, 0), secs = `${(+solution.solver_seconds).toFixed(1)} s`
-  const room = solution.bound_usd == null ? null : (headline - solution.bound_usd) / headline * 100
   return (
     <div className={cn('flex flex-col transition-opacity duration-200', stale && 'opacity-50')} aria-busy={stale}>
       <section className="flex flex-col gap-1 pb-4">
-        <Heading action={life && <span className="text-xs text-muted-foreground">25 yr, present value</span>}>{life ? 'Lifetime cost' : 'Build cost'}</Heading>
-        <div className="flex flex-wrap items-baseline gap-x-2">
+        {/* Two columns from the top: the figure, and its change against the yardstick. Every figure below keeps to them, and the
+            change stays put while the figure counts. */}
+        <Heading action={compared && <span className="text-xs text-muted-foreground" aria-hidden>vs {baseline.name}</span>}>{life ? 'Lifetime cost' : 'Build cost'}</Heading>
+        <div className="flex items-baseline justify-between gap-3">
           <div className="num text-3xl/9 font-semibold tracking-tight" data-testid="headline"><Roll value={headline} /></div>
           {baseline && delta != null && (
-            <div className="num" data-testid="delta">
-              {delta === 0 ? 'Same as' : <span className="font-medium">{delta > 0 ? '+' : '−'}{usd(Math.abs(delta))}</span>} <span className="text-muted-foreground">{delta === 0 ? '' : 'vs '}{baseline.name}</span>
+            <div className="num min-w-0 truncate text-right" data-testid="delta">
+              {delta === 0 ? <span className="text-muted-foreground">Same as {baseline.name}</span>
+                : <><span className="font-medium">{delta > 0 ? '+' : '−'}{usd(Math.abs(delta))}</span><span className="sr-only"> vs {baseline.name}</span></>}
             </div>
           )}
         </div>
-        {/* The one line that says whether this design can be built and how much cheaper one could be. Colour only for a broken rule. */}
+        {/* Whether this design can be built. Colour only for a broken rule; how close it is to the best is the proof's to say. */}
         <div className="flex min-h-5 items-center gap-1.5" data-testid="verdict">
           {stale ? <><Spinner role="presentation" aria-label={undefined} />Searching for a design</>
             : broken ? <><TriangleAlertIcon className="size-4 shrink-0 text-destructive" /><span className="font-medium text-destructive">{broken} {broken === 1 ? 'violation' : 'violations'}</span></>
-            : <>
-              {proving ? <Spinner role="presentation" aria-label={undefined} /> : <CircleCheckIcon className={cn('size-4 shrink-0', proven || manual ? 'text-ok' : 'text-muted-foreground')} />}
-              <span>Meets every rule{!manual && <span className="num text-muted-foreground"> · {proving ? 'proving optimality' : proven ? 'proven optimal'
-                : room != null && room > 0 ? `within ${room.toFixed(room < 10 ? 1 : 0)} % of optimal` : 'not proven optimal'}</span>}</span>
-            </>}
+            : <><CircleCheckIcon className="size-4 shrink-0 text-muted-foreground" />Meets every rule</>}
         </div>
         {manual && broken > 0 && (
           <ul className="num flex flex-col gap-1 text-xs text-destructive" data-testid="violations">
             {v.errors.map(e => <li key={e}>{said(e)}</li>)}
           </ul>
         )}
-        {floor && <CostCurve now={cost} was={compared ? baseline : undefined} econ={floor.economics} />}
+        {floor && <CostCurve now={cost} was={compared ? baseline : undefined} econ={floor.economics} lead={headline} />}
         <dl className="flex flex-col" data-testid="cost-split">
           {life && <Line inset mark="bg-foreground/25" k="Build cost" v={usd(cost.build)} d={money(cost.build, baseline?.build)} />}
           <Line inset small={life} mark={life ? undefined : 'bg-foreground/25'} part k="Cable" v={usd(sum(b => b.cable_usd))} d={money(sum(b => b.cable_usd), baseline?.cable_usd)} />
