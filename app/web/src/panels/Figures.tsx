@@ -19,7 +19,7 @@ export function Pair({ v, d, part }: { v: React.ReactNode; d?: React.ReactNode; 
 /** One figure on a line. `mark` is the colour it has in the drawing above it; `small` is a part of the line before it. */
 export function Line({ k, v, d, mark, small, inset, part }: { k: string; v: React.ReactNode; d?: React.ReactNode; mark?: string; small?: boolean; inset?: boolean; part?: boolean }) {
   return (
-    <div className={cn('flex items-baseline justify-between gap-3', small ? 'py-0.5 text-xs/5' : 'py-1')}>
+    <div className={cn('flex items-baseline justify-between gap-3', small ? 'pb-1 text-xs/5' : 'py-1')}>
       <dt className={cn('relative text-muted-foreground', inset && 'pl-3.5')}>{mark && <span className={cn('absolute top-1/2 left-0 size-1.5 -translate-y-1/2 rounded-full', mark)} />}{k}</dt>
       <dd><Pair v={v} d={d} part={part} /></dd>
     </div>
@@ -67,7 +67,7 @@ export function Plot({ h, line, dots = [], labels, range, onPoint, onPick, child
 
 /** The line under a chart: what its ends are. It stops where the chart does. */
 export function Ends({ children }: { children: React.ReactNode }) {
-  return <figcaption className="num flex h-5 items-center justify-between gap-3 pr-16 text-xs whitespace-nowrap text-muted-foreground">{children}</figcaption>
+  return <figcaption className="num flex items-center justify-between gap-3 py-1 pr-16 text-xs whitespace-nowrap text-muted-foreground">{children}</figcaption>
 }
 
 /** What money looks like here: the build cost paid on day one, then the losses adding up year after year, in today's
@@ -140,6 +140,7 @@ export function DropTree({ rows, loads, cables, onPick, picked }: DropProps) {
       <Heading action={<Pair v={<><span className="mr-2 text-xs text-muted-foreground">{l.id}</span><span className={cn(over && 'text-destructive')}>{l.drop_pct.toFixed(2)} %</span></>} d={`of ${l.limit_pct} %`} />}>
         {held < 0 ? 'Worst voltage drop' : 'Voltage drop'}
       </Heading>
+      <div className="flex flex-col">
       <Plot h={H} dots={[{ x: x(end.x1) / W, y: y(end.y1) / H, tone: over ? 'bg-destructive' : 'bg-foreground' }]}
         labels={seen.map(v => ({ y: y(v) / H, text: `${v} %` }))}
         range={{ label: 'Load, by voltage drop', max: byDrop.length - 1, value: n, set: setI, text: `${l.id}: ${read}` }}
@@ -152,6 +153,7 @@ export function DropTree({ rows, loads, cables, onPick, picked }: DropProps) {
         </svg>
       </Plot>
       <Ends><span>Board</span><span>{far.toFixed(0)} m</span></Ends>
+      </div>
     </figure>
   )
 }
@@ -166,7 +168,7 @@ export function CableLaid({ bom, cables, aside }: { bom: BomLine[]; cables: Cabl
   const under = (share: number) => { let m = share * total; const k = sizes.findIndex(s => (m -= s.length_m) <= 0); return k < 0 ? sizes.length - 1 : k }
   const say = (s: BomLine) => `${s.size_mm2} mm²: ${s.length_m.toFixed(1)} m in ${s.runs} ${s.runs === 1 ? 'run' : 'runs'}`
   return (
-    <div className="flex flex-col gap-1" data-testid="cable-laid">
+    <div className="flex flex-col gap-1 pb-1" data-testid="cable-laid">
       <Heading action={<Pair v={b ? <><span className="mr-2 text-xs text-muted-foreground">{b.size_mm2} mm²</span>{b.length_m.toFixed(1)} m</> : `${(+total.toFixed(1)).toLocaleString('en-US')} m`}
         d={b ? `${b.runs} ${b.runs === 1 ? 'run' : 'runs'}` : aside} />}>Cable laid</Heading>
       <div className="relative mr-16 flex h-4 cursor-crosshair items-center gap-0.5 rounded-sm touch-pan-y select-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50"
@@ -184,7 +186,7 @@ export function CableLaid({ bom, cables, aside }: { bom: BomLine[]; cables: Cabl
 /** What loading is: how much of the copper the current takes. The conductor's cross-section, to scale with the thickest
  *  cable in the design (`top`), filled by area to the share of its rating in use. It turns amber within a tenth of the rating and red past it. */
 export function Loaded({ row, cables, top }: { row: Row; cables: Cable[]; top: number }) {
-  const share = row.current_a / row.rating_a, d = Math.max(14, 40 * Math.sqrt(row.size_mm2 / top))
+  const share = row.current_a / row.rating_a, d = Math.max(14, 2 * Math.round(18 * Math.sqrt(row.size_mm2 / top)))
   return (
     <span role="img" aria-label={`Loaded to ${Math.round(share * 100)} % of its rating`} data-testid="loaded"
       className="relative shrink-0 overflow-hidden rounded-full border-[1.5px] bg-background" style={{ width: d, height: d, borderColor: sizeColor(row.size_mm2, cables) }}>
@@ -197,6 +199,25 @@ export function Loaded({ row, cables, top }: { row: Row; cables: Cable[]; top: n
 /** A piece of the cable itself: its colour on the plan, at its thickness beside the other sizes. */
 export function Piece({ size, cables }: { size: number; cables: Cable[] }) {
   return <span className="flex h-3.5 w-4 shrink-0 items-center"><span className="w-full rounded-xs" style={{ height: thick(size), background: sizeColor(size, cables) }} /></span>
+}
+
+// One lit still of each size's cut end, drawn by scripts/cable-stills.mjs. The cable is half the picture's height and runs off its left edge.
+const STILLS = import.meta.glob<string>('../assets/cables/*.webp', { eager: true, import: 'default' })
+
+/** The cable as it comes off the drum: its cut end, the sheath in its colour on the plan, five cores and their copper, at its
+ *  thickness beside the other sizes. `top` is the thickest size shown beside it when that is not the whole catalogue, so a
+ *  short list fills its room. A size with no still falls back to the plain piece. */
+export function Cut({ size, cables, top }: { size: number; cables: Cable[]; top?: number }) {
+  const still = STILLS[`../assets/cables/${size}.webp`], t = top ? 20 * Math.sqrt(size / top) : thick(size)
+  if (!still) return <Piece size={size} cables={cables} />
+  return (
+    <span className={cn('relative h-5 shrink-0', top ? 'w-16' : 'w-10')}>
+      {/* the shadow may fall outside the line, but no further than a 32 px row */}
+      <span className="absolute inset-x-0 -inset-y-1.5 overflow-hidden">
+        <img src={still} alt="" draggable={false} className="absolute top-1/2 right-0 w-full max-w-none -translate-y-1/2 object-cover object-right" style={{ height: 2 * t }} />
+      </span>
+    </span>
+  )
 }
 
 /** What feeds a load: the cables from the board to it, end to end at their thickness, and under them the voltage falling
@@ -224,7 +245,7 @@ export function Route({ runs, limit, cables, onPick }: { runs: Row[]; limit: num
         <input type="range" className="sr-only" aria-label="Run, from the board" min={0} max={runs.length - 1} value={i ?? 0} aria-valuetext={say(runs[i ?? 0])}
           onFocus={() => setI(v => v ?? 0)} onChange={e => setI(+e.target.value)} onBlur={() => setI(null)} onKeyDown={e => { if (e.key === 'Enter' && r) onPick?.(r) }} />
       </div>
-      <figcaption className="num flex h-5 items-center justify-between gap-3 text-xs whitespace-nowrap text-muted-foreground">
+      <figcaption className="num flex items-center justify-between gap-3 py-1 text-xs whitespace-nowrap text-muted-foreground">
         {r ? <><span>{r.ref} · {r.size_mm2} mm²</span><span>{r.length_m.toFixed(1)} m · {r.drop_pct.toFixed(2)} %</span></> : <><span>Board</span><span>{total.toFixed(0)} m</span></>}
       </figcaption>
     </figure>

@@ -362,7 +362,7 @@ export default function App() {
         setRules={setRules} setObjective={setObjective} onAllow={toggleBan} onPick={id => setSelected({ kind: 'edge', id })} onLoad={pickLoad} onDraw={draw} used={shown?.bom.filter(b => b.length_m > 0).map(b => b.size_mm2)} />
       <SidebarInset className="min-w-0 lg:h-svh">
         {!full && <SidebarSplitter value={layout.left} onChange={left => setLayout({ left })} />}
-        <header inert={full} data-dim className={cn('flex h-12 shrink-0 items-center gap-2 overflow-hidden border-b pr-4 pl-2 transition-[height,opacity,filter] duration-200 ease-out', full && 'h-0 border-b-0')}>
+        <header inert={full} data-dim className={cn('box-content flex h-12 shrink-0 items-center gap-2 overflow-hidden border-b pr-4 pl-1.5 transition-[height,opacity,filter] duration-200 ease-out', full && 'h-0 border-b-0')}>
           <SidebarTrigger />
           <Separator orientation="vertical" className="mr-1 h-4! self-center!" />
           <nav aria-label="Project" className="flex min-w-0 items-center gap-2 text-muted-foreground">
@@ -383,9 +383,9 @@ export default function App() {
           <div className="flex min-h-0 min-w-0 flex-col bg-canvas">
             <Tabs value={tab} onValueChange={setTab} className={cn('@container relative min-h-0 gap-0 lg:h-auto lg:flex-1', full ? 'h-svh' : 'h-[26rem] sm:h-[60vh]')}>
               <div data-fade className="absolute top-3 left-3 z-10 flex items-center gap-2">
-                <TabsList className="border bg-background shadow-xs">
-                  <TabsTrigger value="plan" className="px-2.5 data-active:bg-muted data-active:shadow-none!">Plan</TabsTrigger>
-                  <TabsTrigger value="3d" disabled={editing} className="px-2.5 data-active:bg-muted data-active:shadow-none!">3D model</TabsTrigger>
+                <TabsList className="h-7! border bg-background shadow-xs">
+                  <TabsTrigger value="plan" className="h-full px-2.5 data-active:bg-muted data-active:shadow-none!">Plan</TabsTrigger>
+                  <TabsTrigger value="3d" disabled={editing} className="h-full px-2.5 data-active:bg-muted data-active:shadow-none!">3D model</TabsTrigger>
                 </TabsList>
                 <Tooltip>
                   <TooltipTrigger asChild>

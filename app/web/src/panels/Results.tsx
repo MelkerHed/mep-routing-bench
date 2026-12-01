@@ -130,11 +130,11 @@ export function ResultPanel({ solution, stale, proving, trace, onReplay, baselin
   const kw = solution.loads.reduce((t, l) => t + l.kw, 0), secs = `${(+solution.solver_seconds).toFixed(1)} s`
   return (
     <div className={cn('flex flex-col transition-opacity duration-200', stale && 'opacity-50')} aria-busy={stale}>
-      <section className="flex flex-col gap-1 pb-4">
+      <section className="flex flex-col pb-4">
         {/* Two columns from the top: the figure, and its change against the yardstick. Every figure below keeps to them, and the
             change stays put while the figure counts. */}
         <Heading action={compared && <span className="text-xs text-muted-foreground" aria-hidden>vs {baseline.name}</span>}>{life ? 'Lifetime cost' : 'Build cost'}</Heading>
-        <div className="flex items-baseline justify-between gap-3">
+        <div className="mt-1 flex items-baseline justify-between gap-3">
           <div className="num text-3xl/9 font-semibold tracking-tight" data-testid="headline"><Roll value={headline} /></div>
           {baseline && delta != null && (
             <div className="num min-w-0 truncate text-right" data-testid="delta">
@@ -144,13 +144,13 @@ export function ResultPanel({ solution, stale, proving, trace, onReplay, baselin
           )}
         </div>
         {/* Whether this design can be built. Colour only for a broken rule; how close it is to the best is the proof's to say. */}
-        <div className="flex min-h-5 items-center gap-1.5" data-testid="verdict">
+        <div className="mt-1 flex min-h-5 items-center gap-1.5" data-testid="verdict">
           {stale ? <><Spinner role="presentation" aria-label={undefined} />Searching for a design</>
             : broken ? <><TriangleAlertIcon className="size-4 shrink-0 text-destructive" /><span className="font-medium text-destructive">{broken} {broken === 1 ? 'violation' : 'violations'}</span></>
             : <><CircleCheckIcon className="size-4 shrink-0 text-muted-foreground" />Meets every rule</>}
         </div>
         {manual && broken > 0 && (
-          <ul className="num flex flex-col gap-1 text-xs text-destructive" data-testid="violations">
+          <ul className="num mt-1 flex flex-col gap-1 text-xs text-destructive" data-testid="violations">
             {v.errors.map(e => <li key={e}>{said(e)}</li>)}
           </ul>
         )}
@@ -200,7 +200,7 @@ function Supply({ edit, node }: { edit: Edit; node: string }) {
   const opts = edit.options(node)
   if (opts.length === 0) return null
   return (
-    <div role="group" aria-label={`Supply ${node} from`} className="mt-2 flex flex-wrap items-center gap-1.5">
+    <div role="group" aria-label={`Supply ${node} from`} className="my-1 flex flex-wrap items-center gap-1.5">
       <span className="text-muted-foreground">Supply from</span>
       {opts.map(u => <Button key={u} variant="outline" size="xs" className="num" onClick={() => void edit.apply({ node, from: u }).then(why => { if (why) toast(why) })}>{u}</Button>)}
     </div>
@@ -211,7 +211,7 @@ function Supply({ edit, node }: { edit: Edit; node: string }) {
 function LoadFacts({ floor, solution, id, onSelect }: { floor: Floor; solution: Solved | null; id: string; onSelect?: (s: Selection) => void }) {
   const l = floor.rooms[id], r = solution?.loads.find(x => x.id === id)
   return <>
-    <div className="font-medium">{id} <span className="font-normal text-muted-foreground">{l.name}</span></div>
+    <div className="py-1 font-medium">{id} <span className="font-normal text-muted-foreground">{l.name}</span></div>
     <dl>
       <Fact k="Demand" v={`${l.kw} kW`} />
       <Fact k="Circuit" v={<span className="capitalize">{l.category}</span>} />
@@ -237,15 +237,15 @@ export function Inspector({ floor, solution, selected, banned, onToggleBan, onSe
     // The board is its ways: each feeder that leaves it, as full as the current it carries.
     const ways = solution?.rows.filter(r => r.from === floor.riser) ?? [], top = Math.max(...(solution?.rows ?? []).map(r => r.size_mm2))
     return (
-      <section className="flex animate-in flex-col gap-1 duration-200 fade-in slide-in-from-bottom-1" aria-label="Selected board">
+      <section className="flex animate-in flex-col duration-200 fade-in slide-in-from-bottom-1" aria-label="Selected board">
         <Heading>Selection</Heading>
-        <div className="font-medium">{BOARD} <span className="font-normal text-muted-foreground">Distribution board</span></div>
+        <div className="py-1 font-medium">{BOARD} <span className="font-normal text-muted-foreground">Distribution board</span></div>
         <dl><Fact k="Current" v={`${ways.reduce((t, r) => t + r.current_a, 0).toFixed(1)} A per phase`} /></dl>
         <ul className="-mx-2 flex flex-col">
           {ways.map(r => (
             <li key={r.ref}>
-              <button type="button" className="flex min-h-12 w-full items-center gap-2.5 rounded-md px-2 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50" onClick={() => onSelect?.({ kind: 'arc', id: edgeKey(r.from, r.to) })}>
-                <span className="flex w-10 shrink-0 justify-center"><Loaded row={r} cables={floor.cables} top={top} /></span>
+              <button type="button" className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50" onClick={() => onSelect?.({ kind: 'arc', id: edgeKey(r.from, r.to) })}>
+                <span className="flex w-9 shrink-0 justify-center"><Loaded row={r} cables={floor.cables} top={top} /></span>
                 <span className="flex min-w-0 flex-1 flex-col"><span className="truncate font-medium">{r.ref} · {r.from} → {r.to}</span><span className="num text-xs text-muted-foreground">{r.size_mm2} mm² Cu</span></span>
                 <span className="num">{r.current_a.toFixed(1)} A of {r.rating_a} A</span>
               </button>
@@ -259,7 +259,7 @@ export function Inspector({ floor, solution, selected, banned, onToggleBan, onSe
   if (selected.kind === 'load') {
     if (!floor.rooms[selected.id]) return null
     return (
-      <section className="flex animate-in flex-col gap-1 duration-200 fade-in slide-in-from-bottom-1" aria-label="Selected load">
+      <section className="flex animate-in flex-col duration-200 fade-in slide-in-from-bottom-1" aria-label="Selected load">
         <Heading>Selection</Heading>
         <LoadFacts floor={floor} solution={solution} id={selected.id} onSelect={onSelect} />
         {edit && <Supply edit={edit} node={selected.id} />}
@@ -271,12 +271,12 @@ export function Inspector({ floor, solution, selected, banned, onToggleBan, onSe
     const sp = floor.spaces.find(x => x.id === selected.id)
     if (!sp) return null
     return (
-      <section className="flex animate-in flex-col gap-1 duration-200 fade-in slide-in-from-bottom-1" aria-label="Selected room">
+      <section className="flex animate-in flex-col duration-200 fade-in slide-in-from-bottom-1" aria-label="Selected room">
         <Heading>Selection</Heading>
-        <div className="flex items-baseline justify-between font-medium">{sp.name}<span className="num font-normal text-muted-foreground">{sp.area_m2.toFixed(0)} m²</span></div>
+        <div className="flex items-baseline justify-between py-1 font-medium">{sp.name}<span className="num font-normal text-muted-foreground">{sp.area_m2.toFixed(0)} m²</span></div>
         {/* What a room asks of the supply: its watts over its floor. */}
         <dl><Fact k="Load density" v={`${(sp.loads.reduce((t, id) => t + floor.rooms[id].kw, 0) * 1000 / sp.area_m2).toFixed(0)} W/m²`} /></dl>
-        {sp.loads.map(id => <div key={id} className="mt-2 flex flex-col gap-1"><LoadFacts floor={floor} solution={solution} id={id} onSelect={onSelect} /></div>)}
+        {sp.loads.map(id => <div key={id} className="mt-2 flex flex-col"><LoadFacts floor={floor} solution={solution} id={id} onSelect={onSelect} /></div>)}
         <Separator className="mt-4" />
       </section>
     )
@@ -286,10 +286,10 @@ export function Inspector({ floor, solution, selected, banned, onToggleBan, onSe
   const len = floor.edges.find(e => edgeKey(e[0], e[1]) === selected.id)?.[2]
   const tray = floor.nodes[a]?.kind !== 'room' && floor.nodes[b]?.kind !== 'room', off = banned.has(selected.id)
   return (
-    <section className="flex animate-in flex-col gap-1 duration-200 fade-in slide-in-from-bottom-1" aria-label="Selected run">
+    <section className="flex animate-in flex-col duration-200 fade-in slide-in-from-bottom-1" aria-label="Selected run">
       <Heading>Selection</Heading>
-      <div className="flex min-h-10 items-center gap-2.5">
-        {row && <Loaded row={row} cables={floor.cables} top={Math.max(...solution!.rows.map(r => r.size_mm2))} />}
+      <div className="flex items-center gap-2.5 py-1">
+        {row && <span className="flex w-9 shrink-0 justify-center"><Loaded row={row} cables={floor.cables} top={Math.max(...solution!.rows.map(r => r.size_mm2))} /></span>}
         <div className="flex min-w-0 flex-col">
           <span className="truncate font-medium">{row ? `${row.ref} · ${row.from} → ${row.to}` : `${a} – ${b}`}</span>
           {row && <span className="num text-xs text-muted-foreground">{row.size_mm2} mm² Cu</span>}
@@ -306,7 +306,7 @@ export function Inspector({ floor, solution, selected, banned, onToggleBan, onSe
       </dl>
       {edit && row && <Supply edit={edit} node={row.to} />}
       {tray && !edit && (
-        <Button variant="outline" size="sm" className="mt-2 self-start" onClick={() => onToggleBan(a, b)}>
+        <Button variant="outline" size="sm" className="my-1 self-start" onClick={() => onToggleBan(a, b)}>
           {off ? <CheckIcon data-icon="inline-start" /> : <BanIcon data-icon="inline-start" />}
           {off ? 'Allow this run' : 'Exclude this run'}
         </Button>

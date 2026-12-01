@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { Cable, Floor, Objective, Rules } from '../api'
 import { edgeKey, sizeColor, usd } from '../cables'
 import { wave } from '../figures'
-import { Piece, press } from './Figures'
+import { Cut, press } from './Figures'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
@@ -53,7 +53,7 @@ function Limit({ id, label, value, volts, onCommit }: { id: string; label: strin
   const n = Number(text), valid = text.trim() !== '' && n >= 0.5 && n <= 10
   return (
     <Field data-invalid={!valid || undefined}>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <FieldLabel htmlFor={id} className="leading-5">{label}</FieldLabel>
       <InputGroup>
         <InputGroupInput id={id} name={id} autoComplete="off" type="number" inputMode="decimal" min={0.5} max={10} step={0.5} value={text} aria-invalid={!valid || undefined}
           className="num" onChange={e => { setText(e.target.value); const v = Number(e.target.value); if (e.target.value.trim() !== '' && v >= 0.5 && v <= 10) onCommit(v) }}
@@ -126,7 +126,7 @@ const LINES: [string, number][] = [['#9aa0aa', 240], ['#1f2328', 120], ['#8a5a3c
 function Phases({ pf }: { pf: number }) {
   const W = 224, H = 28, lag = Math.acos(pf) * 180 / Math.PI
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="my-1 block h-7 w-full" role="img" data-testid="phases"
+    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="mb-1 block h-7 w-full" role="img" data-testid="phases"
       aria-label={`Three phases a third of a turn apart; the current runs ${lag.toFixed(0)}° behind its voltage`}>
       {LINES.map(([c, at]) => <path key={at} d={wave(W, H, at)} fill="none" stroke={c} strokeWidth="1.25" vectorEffect="non-scaling-stroke" />)}
       <path d={wave(W, H, lag, 1.5, 0.6)} fill="none" stroke={LINES[2][0]} strokeWidth="1.25" strokeDasharray="2 2.5" vectorEffect="non-scaling-stroke" />
@@ -170,7 +170,7 @@ export function RulesPanel({ floor, rules, setRules, objective, setObjective, on
   const changed = JSON.stringify(rules) !== JSON.stringify(DEFAULT_RULES)
   return (
     <div className="flex flex-col gap-5">
-      <section className="flex flex-col gap-2">
+      <section className="flex flex-col gap-1">
         <Heading>Objective</Heading>
         <ToggleGroup type="single" variant="outline" spacing={0} value={objective} onValueChange={v => { if (v) setObjective(v as Objective) }} className="w-full" aria-label="Objective">
           <ToggleGroupItem value="build" className="flex-1">Build cost</ToggleGroupItem>
@@ -178,7 +178,7 @@ export function RulesPanel({ floor, rules, setRules, objective, setObjective, on
         </ToggleGroup>
       </section>
 
-      <section className="flex flex-col gap-2">
+      <section className="flex flex-col gap-1">
         <Heading action={changed && (
           <Button variant="ghost" size="xs" onClick={() => setRules(() => DEFAULT_RULES)}>
             <RotateCcwIcon data-icon="inline-start" />Reset
@@ -190,13 +190,13 @@ export function RulesPanel({ floor, rules, setRules, objective, setObjective, on
             <Limit id="limit-power" label="Power drop" value={rules.vdrop_pct.power} volts={floor.voltage_v} onCommit={v => setRules(r => ({ ...r, vdrop_pct: { ...r.vdrop_pct, power: v } }))} />
           </div>
           <Field>
-            <FieldLabel htmlFor="min-size">Smallest cable</FieldLabel>
+            <FieldLabel htmlFor="min-size" className="leading-5">Smallest cable</FieldLabel>
             <Select value={String(rules.min_size_mm2)} onValueChange={v => setRules(r => ({ ...r, min_size_mm2: Number(v) }))}>
               <SelectTrigger id="min-size" className="w-full"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectGroup>
                   <SelectItem value="0">Any size</SelectItem>
-                  {floor.cables.slice(0, 6).map(c => <SelectItem key={c.size_mm2} value={String(c.size_mm2)}><span className="flex items-center gap-2"><Piece size={c.size_mm2} cables={floor.cables} />{c.size_mm2} mm²</span></SelectItem>)}
+                  {floor.cables.slice(0, 6).map(c => <SelectItem key={c.size_mm2} value={String(c.size_mm2)}><span className="flex items-center gap-2"><Cut size={c.size_mm2} cables={floor.cables} top={floor.cables[5].size_mm2} />{c.size_mm2} mm²</span></SelectItem>)}
                 </SelectGroup>
               </SelectContent>
             </Select>
@@ -204,7 +204,7 @@ export function RulesPanel({ floor, rules, setRules, objective, setObjective, on
         </FieldGroup>
       </section>
 
-      <section className="flex flex-col gap-2">
+      <section className="flex flex-col gap-1">
         <Heading>Excluded tray runs</Heading>
         {rules.banned_edges.length === 0 ? (
           <p className="text-muted-foreground">Double-click a tray run on the plan.</p>
@@ -221,7 +221,7 @@ export function RulesPanel({ floor, rules, setRules, objective, setObjective, on
       </section>
 
       {rules.pinned && rules.pinned.length > 0 && (
-        <section className="flex flex-col gap-2">
+        <section className="flex flex-col gap-1">
           <Heading>Pinned runs</Heading>
           <ul className="flex flex-col gap-1">
             {rules.pinned.map(([a, b, size]) => (
@@ -234,7 +234,7 @@ export function RulesPanel({ floor, rules, setRules, objective, setObjective, on
         </section>
       )}
 
-      <section className="flex flex-col gap-2">
+      <section className="flex flex-col gap-1">
         <Heading>New trays</Heading>
         {rules.new_trays && rules.new_trays.length > 0 && (
           <ul className="flex flex-col gap-1">
@@ -264,9 +264,9 @@ export function RulesPanel({ floor, rules, setRules, objective, setObjective, on
         )}
       </section>
 
-      <Separator />
+      <Separator className="-mb-1" />
 
-      <section className="flex flex-col gap-1">
+      <section className="flex flex-col">
         <Heading action={<Badge variant="secondary">IEC 60364-5-52</Badge>}>Design basis</Heading>
         <dl>
           <Fact k="Supply" v={`${floor.voltage_v} V, 3-phase`} />

@@ -66,6 +66,8 @@ test('scenarios compare against the base design, survive a reload and can be del
   await page.getByRole('button', { name: 'New scenario' }).click()
   await expect(scenarios(page).getByRole('listitem')).toHaveCount(3)
   await page.getByLabel('Smallest cable').click()
+  // each size is shown as its own cable, and every picture has loaded
+  expect(await page.getByRole('option').locator('img').evaluateAll(xs => xs.map(x => (x as HTMLImageElement).naturalWidth > 0))).toEqual(Array(6).fill(true))
   await page.getByRole('option', { name: '6 mm²', exact: true }).click()
   await expect(status(page)).toContainText('Proven optimal', { timeout: 60_000 })
   const dearer = await figure(page, 'Build cost')

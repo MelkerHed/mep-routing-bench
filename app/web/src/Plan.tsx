@@ -8,7 +8,7 @@ import { Separator } from '@/components/ui/separator'
 import { Toggle } from '@/components/ui/toggle'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { Piece } from './panels/Figures'
+import { Cut, Piece } from './panels/Figures'
 import { cn } from '@/lib/utils'
 
 export type Selection = { kind: 'load' | 'arc' | 'edge' | 'space' | 'board'; id: string } | null
@@ -645,7 +645,7 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
       )}
 
       {callout && (
-        <div className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full pb-3" style={{ left: callout.x, top: callout.y }}>
+        <div className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full pb-3" style={{ left: Math.round(callout.x), top: Math.round(callout.y) }}>
           <div className="animate-in rounded-lg border bg-popover px-2.5 py-1.5 text-xs whitespace-nowrap shadow-md duration-150 fade-in zoom-in-95">
             <div className="font-medium">{callout.title}</div>
             <div className="num text-muted-foreground">{callout.line}</div>
@@ -705,7 +705,7 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
         <div ref={ghost} aria-hidden className={cn('num pointer-events-none absolute top-0 left-0 z-20 flex h-7 items-center gap-2 rounded-md border bg-background px-2 text-xs font-medium shadow-lg transition-[opacity,scale,rotate] duration-150 ease-out',
           nope ? 'border-destructive/40 opacity-100' : carry?.on ? 'scale-105 -rotate-3 opacity-100' : verdict || refused || span ? 'opacity-100' : 'scale-75 opacity-0', refused && !nope && 'border-destructive/40')} data-testid="drag-preview">
           {nope ? <span key={nope.n} className="nope flex items-center gap-1.5 text-destructive"><BanIcon className="size-3.5" />{nope.why}</span> : <>
-            {carry && !grab && <><Piece size={carry.size} cables={floor.cables} />{carry.size} mm²</>}
+            {carry && !grab && <><Cut size={carry.size} cables={floor.cables} />{carry.size} mm²</>}
             {span && <>New tray<span className="text-muted-foreground">{span.m} m · {usd(span.m * floor.tray_usd_m)} when used</span></>}
             {refused ? <span className="flex items-center gap-1.5 text-destructive"><BanIcon className="size-3.5" />{refused}</span> : verdict && <>
               <span className="text-muted-foreground">{verdict.delta === 0 ? 'same cost' : `${verdict.delta > 0 ? '+' : '−'}${usd(Math.abs(verdict.delta))}`}</span>
