@@ -135,7 +135,7 @@ test('the plan colours cables by loading, drop or losses, flags runs near their 
 test('a solve is shown as it happens: the bound climbs to the design cost, and a solved case replays it', async ({ page }) => {
   await solved(page)
   await page.getByLabel('Lighting drop').fill('2.7') // a rule set no other test solves, so the server solves it live
-  await expect(result(page).getByText('Proving optimality')).toBeVisible({ timeout: 15_000 })
+  await expect(status(page)).toContainText('Proving optimality', { timeout: 15_000 }) // said once, in the status bar
   const chart = page.getByTestId('convergence').getByRole('img')
   await expect(chart).toHaveAccessibleName(/lower bound \$/) // drawn while the proof is still running
   await expect(status(page)).toContainText('Proven optimal', { timeout: 30_000 })
@@ -154,8 +154,7 @@ test('replay plays back the designs the solver found: the dropped runs fade out 
   const proven = await figure(page, 'Build cost')
   await page.getByRole('button', { name: 'Replay' }).click()
   await expect(status(page)).toContainText('Replaying the solve')
-  await expect(result(page).getByText('Proving optimality')).toBeVisible()
-  expect(await figure(page, 'Build cost')).toBeGreaterThan(proven) // the first design found
+  await expect.poll(() => figure(page, 'Build cost')).toBeGreaterThan(proven) // the first design found
   await expect(page.locator('[data-gone]').first()).toBeAttached({ timeout: 10_000 }) // runs the cheaper design dropped
   await expect(status(page)).toContainText('Proven optimal', { timeout: 15_000 })
   expect(await figure(page, 'Build cost')).toBe(proven)
