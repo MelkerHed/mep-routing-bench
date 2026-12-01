@@ -462,7 +462,7 @@ export default function App() {
             {!full && <Splitter pane="right" label="Resize the result panel" value={layout.right} onChange={right => setLayout({ right })} className="left-0" />}
             {/* A fixed width, so the panel slides away in full screen instead of being squeezed. */}
             <div inert={full} data-dim tabIndex={0} className={cn('flex flex-col gap-4 p-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset lg:min-h-0 lg:w-[calc(var(--pane)-1px)] lg:flex-1 lg:overflow-y-auto', full && 'max-lg:hidden')}>
-              {floor && <Inspector floor={floor} solution={shown} selected={selected} banned={banned} onToggleBan={toggleBan} edit={byHand} />}
+              {floor && <Inspector floor={floor} solution={shown} selected={selected} banned={banned} onToggleBan={toggleBan} onSelect={setSelected} edit={byHand} />}
               {infeasible ? <p className="text-muted-foreground">No design under these rules.</p>
                 : editing && solved ? <ResultPanel manual solution={shown} stale={false} proving={false} trace={[]} baseline={{ name: "the solver's design", ...yardstick(solved) }} floor={floor} onPick={pickLoad} picked={selected?.kind === 'load' ? selected.id : undefined} />
                 : <ResultPanel solution={solved} stale={busy && solved != null} proving={phase === 'proving'} trace={phase === 'done' ? solved?.trace ?? [] : trace} onReplay={replay} baseline={base ? { name: first.name, ...base } : undefined}

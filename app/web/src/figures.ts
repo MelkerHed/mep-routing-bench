@@ -68,3 +68,10 @@ export function wave(w: number, h: number, lag: number, turns = 1.5, swing = 1):
   const a = (h / 2 - 1) * swing
   return Array.from({ length: w / 4 + 1 }, (_, i) => `${i ? 'L' : 'M'}${i * 4},${(h / 2 - a * Math.sin(2 * Math.PI * turns * i * 4 / w - lag * Math.PI / 180)).toFixed(1)}`).join('')
 }
+
+/** The runs that feed `node`, the one leaving the board first. */
+export function chain(rows: Row[], node: string): Row[] {
+  const into = new Map(rows.map(r => [r.to, r])), out: Row[] = []
+  for (let r = into.get(node); r && !out.includes(r); r = into.get(r.from)) out.unshift(r)
+  return out
+}

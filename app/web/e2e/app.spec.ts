@@ -174,7 +174,8 @@ test('a room shows what feeds it under the pointer, and a click selects it', asy
   await page.mouse.click(...at)
   const box = page.getByLabel('Selected room')
   await expect(box).toContainText('Open plan north-west')
-  await expect(box.getByText('Fed by')).toHaveCount(2)
+  await expect(box).toContainText(/Load density\s*\d+ W\/m²/)
+  await expect(box.getByTestId('route')).toHaveCount(2) // each circuit's cables from the board, with the voltage falling along them
   await expect(box).toBeInViewport() // above the result, not under it
   await page.mouse.click(...at)
   await expect(box).toHaveCount(0)
@@ -206,6 +207,12 @@ test('a load picked in the schedule shows its drop against its limit, and the pl
   await expect(box).toContainText('Lab lighting')
   await expect(box).toContainText(/% of 3 %/)
   await expect(page.getByRole('row', { name: /LAB-L/ })).toHaveAttribute('aria-selected', 'true')
+  // Its route reads run by run from the board, and a run picked there becomes the selection.
+  const run = box.getByLabel('Run, from the board')
+  await run.focus()
+  await expect(run).toHaveAttribute('aria-valuetext', /^C\d+, [\d.]+ mm²: [\d.]+ m, [\d.]+ % drop$/)
+  await run.press('Enter')
+  await expect(page.getByLabel('Selected run')).toContainText(/R → T/)
 })
 
 test('a cable picked on the plan opens its row in the cable schedule', async ({ page }) => {
@@ -220,6 +227,7 @@ test('a cable picked on the plan opens its row in the cable schedule', async ({ 
 
 test('the design basis draws the supply and the load, and a circuit picked there is found on the plan', async ({ page }) => {
   await solved(page)
+  await expect(rules(page)).toContainText('% · 12 V') // a 3 % limit is 12 of the 400 volts
   await expect(page.getByTestId('phases')).toHaveAccessibleName(/the current runs 26° behind its voltage/)
   const basis = page.getByTestId('demand')
   await expect(basis).toContainText('99.9 kW')
@@ -231,6 +239,16 @@ test('the design basis draws the supply and the load, and a circuit picked there
   await expect(basis).toContainText('Comms room lighting')
   await circuit.press('Enter')
   await expect(page.getByLabel('Selected load')).toContainText('COM-L')
+})
+
+test('the board is its ways: each feeder with the current it carries, and a way picked there is selected', async ({ page }) => {
+  await solved(page)
+  await page.locator('[data-board]').click({ force: true })
+  const box = page.getByLabel('Selected board')
+  await expect(box).toContainText(/[\d.]+ A per phase/)
+  await expect(box.getByRole('img', { name: /Loaded to/ })).toHaveCount(2)
+  await box.getByRole('button').first().click()
+  await expect(page.getByLabel('Selected run')).toContainText(/R → T/)
 })
 
 test('the bill of materials adds up to the build cost and exports as CSV', async ({ page }) => {

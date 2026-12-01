@@ -4,8 +4,9 @@ import type { Floor, Solved, TracePoint } from '../api'
 import { toast } from 'sonner'
 import { edgeKey, said, usd } from '../cables'
 import { convergence } from '../convergence'
-import type { Edit, Selection } from '../Plan'
-import { CableLaid, CostCurve, DropTree, Ends, Line, Loaded, Plot } from './Figures'
+import { BOARD, type Edit, type Selection } from '../Plan'
+import { chain } from '../figures'
+import { CableLaid, CostCurve, DropTree, Ends, Line, Loaded, Plot, Route } from './Figures'
 import { Fact, Heading } from './Rules'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
@@ -206,17 +207,17 @@ function Supply({ edit, node }: { edit: Edit; node: string }) {
   )
 }
 
-/** One load as the design serves it: what it draws, the drop it sees against its limit, and the cable into it. */
-function LoadFacts({ floor, solution, id }: { floor: Floor; solution: Solved | null; id: string }) {
-  const l = floor.rooms[id], r = solution?.loads.find(x => x.id === id), feed = solution?.rows.find(x => x.to === id)
+/** One load as the design serves it: what it draws, the drop it sees against its limit, and the cables that bring it. */
+function LoadFacts({ floor, solution, id, onSelect }: { floor: Floor; solution: Solved | null; id: string; onSelect?: (s: Selection) => void }) {
+  const l = floor.rooms[id], r = solution?.loads.find(x => x.id === id)
   return <>
     <div className="font-medium">{id} <span className="font-normal text-muted-foreground">{l.name}</span></div>
     <dl>
       <Fact k="Demand" v={`${l.kw} kW`} />
       <Fact k="Circuit" v={l.category} />
       {r && <Fact k="Voltage drop" v={`${r.drop_pct.toFixed(2)} % of ${r.limit_pct} %`} />}
-      {feed && <Fact k="Fed by" v={`${feed.ref}, ${feed.size_mm2} mm²`} />}
     </dl>
+    {r && solution && <Route runs={chain(solution.rows, id)} limit={r.limit_pct} cables={floor.cables} onPick={x => onSelect?.({ kind: 'arc', id: edgeKey(x.from, x.to) })} />}
   </>
 }
 
@@ -226,17 +227,41 @@ type InspectorProps = {
   selected: Selection
   banned: Set<string>
   onToggleBan: (a: string, b: string) => void
+  onSelect?: (s: Selection) => void
   edit?: Edit
 }
 
-export function Inspector({ floor, solution, selected, banned, onToggleBan, edit }: InspectorProps) {
+export function Inspector({ floor, solution, selected, banned, onToggleBan, onSelect, edit }: InspectorProps) {
   if (!selected) return null
+  if (selected.kind === 'board') {
+    // The board is its ways: each feeder that leaves it, as full as the current it carries.
+    const ways = solution?.rows.filter(r => r.from === floor.riser) ?? [], top = Math.max(...(solution?.rows ?? []).map(r => r.size_mm2))
+    return (
+      <section className="flex animate-in flex-col gap-1 duration-200 fade-in slide-in-from-bottom-1" aria-label="Selected board">
+        <Heading>Selection</Heading>
+        <div className="font-medium">{BOARD} <span className="font-normal text-muted-foreground">Distribution board</span></div>
+        <dl><Fact k="Current" v={`${ways.reduce((t, r) => t + r.current_a, 0).toFixed(1)} A per phase`} /></dl>
+        <ul className="-mx-2 flex flex-col">
+          {ways.map(r => (
+            <li key={r.ref}>
+              <button type="button" className="flex min-h-12 w-full items-center gap-2.5 rounded-md px-2 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50" onClick={() => onSelect?.({ kind: 'arc', id: edgeKey(r.from, r.to) })}>
+                <span className="flex w-10 shrink-0 justify-center"><Loaded row={r} cables={floor.cables} top={top} /></span>
+                <span className="flex min-w-0 flex-1 flex-col"><span className="truncate font-medium">{r.ref} · {r.from} → {r.to}</span><span className="num text-xs text-muted-foreground">{r.size_mm2} mm² Cu</span></span>
+                <span className="num">{r.current_a.toFixed(1)} A of {r.rating_a} A</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        <Separator className="mt-4" />
+      </section>
+    )
+  }
   if (selected.kind === 'load') {
     if (!floor.rooms[selected.id]) return null
     return (
       <section className="flex animate-in flex-col gap-1 duration-200 fade-in slide-in-from-bottom-1" aria-label="Selected load">
         <Heading>Selection</Heading>
-        <LoadFacts floor={floor} solution={solution} id={selected.id} />
+        <LoadFacts floor={floor} solution={solution} id={selected.id} onSelect={onSelect} />
         {edit && <Supply edit={edit} node={selected.id} />}
         <Separator className="mt-4" />
       </section>
@@ -249,7 +274,9 @@ export function Inspector({ floor, solution, selected, banned, onToggleBan, edit
       <section className="flex animate-in flex-col gap-1 duration-200 fade-in slide-in-from-bottom-1" aria-label="Selected room">
         <Heading>Selection</Heading>
         <div className="flex items-baseline justify-between font-medium">{sp.name}<span className="num font-normal text-muted-foreground">{sp.area_m2.toFixed(0)} m²</span></div>
-        {sp.loads.map(id => <div key={id} className="mt-2 flex flex-col gap-1"><LoadFacts floor={floor} solution={solution} id={id} /></div>)}
+        {/* What a room asks of the supply: its watts over its floor. */}
+        <dl><Fact k="Load density" v={`${(sp.loads.reduce((t, id) => t + floor.rooms[id].kw, 0) * 1000 / sp.area_m2).toFixed(0)} W/m²`} /></dl>
+        {sp.loads.map(id => <div key={id} className="mt-2 flex flex-col gap-1"><LoadFacts floor={floor} solution={solution} id={id} onSelect={onSelect} /></div>)}
         <Separator className="mt-4" />
       </section>
     )

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Row } from './api'
-import { annuity, apart, falls, level, payback, route, spentBy, wave } from './figures'
+import { annuity, apart, chain, falls, level, payback, route, spentBy, wave } from './figures'
 
 const e = { discount_rate: 0.05, years: 25 }
 const run = (from: string, to: string, length_m: number, drop_from_riser_pct: number) => ({ from, to, length_m, drop_from_riser_pct, size_mm2: 16 }) as Row
@@ -34,6 +34,8 @@ describe('voltage along the cables', () => {
   })
   it('names the runs between the board and a load', () => {
     expect([...route(falls(rows), 'B')]).toEqual(['B', 'T1'])
+    expect(chain(rows, 'B').map(r => r.to)).toEqual(['T1', 'B']) // board first
+    expect(chain(rows, 'nowhere')).toEqual([])
   })
 })
 

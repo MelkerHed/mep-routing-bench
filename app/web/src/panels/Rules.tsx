@@ -45,7 +45,7 @@ export function Fact({ k, v }: { k: string; v: React.ReactNode }) {
 }
 
 /** A percentage that only commits values the solver accepts (0.5 to 10), and says so when the text is not one. */
-function Limit({ id, label, value, onCommit }: { id: string; label: string; value: number; onCommit: (v: number) => void }) {
+function Limit({ id, label, value, volts, onCommit }: { id: string; label: string; value: number; volts: number; onCommit: (v: number) => void }) {
   const [text, setText] = useState(String(value))
   useEffect(() => { setText(String(value)) }, [value])
   const n = Number(text), valid = text.trim() !== '' && n >= 0.5 && n <= 10
@@ -56,7 +56,8 @@ function Limit({ id, label, value, onCommit }: { id: string; label: string; valu
         <InputGroupInput id={id} name={id} autoComplete="off" type="number" inputMode="decimal" min={0.5} max={10} step={0.5} value={text} aria-invalid={!valid || undefined}
           className="num" onChange={e => { setText(e.target.value); const v = Number(e.target.value); if (e.target.value.trim() !== '' && v >= 0.5 && v <= 10) onCommit(v) }}
           onBlur={() => { if (!valid) setText(String(value)) }} />
-        <InputGroupAddon align="inline-end"><InputGroupText>%</InputGroupText></InputGroupAddon>
+        {/* What the percentage is in the cable: volts lost between the board and the load. */}
+        <InputGroupAddon align="inline-end"><InputGroupText className="num">% · {+(value * volts / 100).toFixed(1)} V</InputGroupText></InputGroupAddon>
       </InputGroup>
     </Field>
   )
@@ -133,8 +134,8 @@ export function RulesPanel({ floor, rules, setRules, objective, setObjective, on
         )}>Design rules</Heading>
         <FieldGroup className="gap-3">
           <div className="grid grid-cols-2 gap-3">
-            <Limit id="limit-lighting" label="Lighting drop" value={rules.vdrop_pct.lighting} onCommit={v => setRules(r => ({ ...r, vdrop_pct: { ...r.vdrop_pct, lighting: v } }))} />
-            <Limit id="limit-power" label="Power drop" value={rules.vdrop_pct.power} onCommit={v => setRules(r => ({ ...r, vdrop_pct: { ...r.vdrop_pct, power: v } }))} />
+            <Limit id="limit-lighting" label="Lighting drop" value={rules.vdrop_pct.lighting} volts={floor.voltage_v} onCommit={v => setRules(r => ({ ...r, vdrop_pct: { ...r.vdrop_pct, lighting: v } }))} />
+            <Limit id="limit-power" label="Power drop" value={rules.vdrop_pct.power} volts={floor.voltage_v} onCommit={v => setRules(r => ({ ...r, vdrop_pct: { ...r.vdrop_pct, power: v } }))} />
           </div>
           <Field>
             <FieldLabel htmlFor="min-size">Smallest cable</FieldLabel>

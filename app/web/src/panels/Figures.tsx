@@ -190,3 +190,40 @@ export function Loaded({ row, cables, top }: { row: Row; cables: Cable[]; top: n
     </span>
   )
 }
+
+/** A piece of the cable itself: its colour on the plan, at its thickness beside the other sizes. */
+export function Piece({ size, cables }: { size: number; cables: Cable[] }) {
+  return <span className="flex h-3.5 w-4 shrink-0 items-center"><span className="w-full rounded-xs" style={{ height: thick(size), background: sizeColor(size, cables) }} /></span>
+}
+
+/** What feeds a load: the cables from the board to it, end to end at their thickness, and under them the voltage falling
+ *  along the way. The dashed floor is the load's limit, so the room left under the line is its headroom. */
+export function Route({ runs, limit, cables, onPick }: { runs: Row[]; limit: number; cables: Cable[]; onPick?: (r: Row) => void }) {
+  const [i, setI] = useState<number | null>(null)
+  if (!runs.length) return null
+  const W = 280, H = 28, total = runs.reduce((t, r) => t + r.length_m, 0), r = i == null ? null : runs[Math.min(i, runs.length - 1)]
+  const drop = runs[runs.length - 1].drop_from_riser_pct
+  const ends = runs.reduce<number[]>((xs, x) => [...xs, (xs[xs.length - 1] ?? 0) + x.length_m], [])
+  const d = 'M0,1' + runs.map((x, k) => `L${(ends[k] / total * W).toFixed(1)},${(1 + Math.min(1, x.drop_from_riser_pct / limit) * (H - 2)).toFixed(1)}`).join('')
+  const at = (e: React.PointerEvent | React.MouseEvent) => { const b = e.currentTarget.getBoundingClientRect(), m = (e.clientX - b.left) / b.width * total, k = ends.findIndex(x => m <= x); return k < 0 ? runs.length - 1 : k }
+  const say = (x: Row) => `${x.ref}, ${x.size_mm2} mm²: ${x.length_m.toFixed(1)} m, ${x.drop_pct.toFixed(2)} % drop`
+  return (
+    <figure className="flex flex-col" data-testid="route">
+      <div className="relative cursor-pointer rounded-sm select-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50"
+        onPointerMove={e => setI(at(e))} onPointerLeave={() => setI(null)} onClick={e => onPick?.(runs[at(e)])}>
+        <div className="flex h-4 items-center gap-0.5" aria-hidden>
+          {runs.map(x => <span key={x.ref} className={cn('min-w-0.5 rounded-xs transition-opacity duration-150', r && r !== x && 'opacity-25')}
+            style={{ flex: `${x.length_m} 0 0`, height: thick(x.size_mm2), background: sizeColor(x.size_mm2, cables) }} />)}
+        </div>
+        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="block h-7 w-full overflow-visible border-b border-dashed" aria-hidden>
+          <path d={d} fill="none" strokeWidth="1.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke" className={drop > limit ? 'stroke-destructive' : drop >= 0.9 * limit ? 'stroke-warn' : 'stroke-foreground'} />
+        </svg>
+        <input type="range" className="sr-only" aria-label="Run, from the board" min={0} max={runs.length - 1} value={i ?? 0} aria-valuetext={say(runs[i ?? 0])}
+          onFocus={() => setI(v => v ?? 0)} onChange={e => setI(+e.target.value)} onBlur={() => setI(null)} onKeyDown={e => { if (e.key === 'Enter' && r) onPick?.(r) }} />
+      </div>
+      <figcaption className="num flex h-5 items-center justify-between gap-3 text-xs whitespace-nowrap text-muted-foreground">
+        {r ? <><span>{r.ref} · {r.size_mm2} mm²</span><span>{r.length_m.toFixed(1)} m · {r.drop_pct.toFixed(2)} %</span></> : <><span>Board</span><span>{total.toFixed(0)} m</span></>}
+      </figcaption>
+    </figure>
+  )
+}
