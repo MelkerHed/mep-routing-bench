@@ -12,12 +12,24 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/utils'
 
-function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
+type Baseline = { name: string; build: number; life: number; cable_m?: number; loss_w?: number }
+
+/** A change against the yardstick, signed: "+$87", "−0.12 kW". Nothing when there is no change to report. */
+const change = (now: number, was: number | undefined, say: (abs: number) => string) => {
+  const d = was == null ? 0 : now - was, text = say(Math.abs(d))
+  return d === 0 || text === say(0) ? undefined : `${d > 0 ? '+' : '−'}${text}`
+}
+
+/** One figure: its value, what gives the value meaning beside it, and a quiet line under it. Every tile is the same height. */
+function Stat({ label, value, beside, sub }: { label: string; value: string; beside?: string; sub?: React.ReactNode }) {
   return (
-    <div className="flex flex-col gap-0.5 py-2.5">
+    <div className="flex flex-col gap-1 py-3">
       <div className="text-muted-foreground">{label}</div>
-      <div className="num text-base font-medium">{value}</div>
-      {sub && <div className="num text-xs text-muted-foreground">{sub}</div>}
+      <div className="flex flex-wrap items-baseline gap-x-1.5">
+        <span className="num text-base/6 font-medium">{value}</span>
+        {beside && <span className="num text-xs text-muted-foreground">{beside}</span>}
+      </div>
+      <div className="num flex h-4 items-center gap-1.5 text-xs text-muted-foreground">{sub}</div>
     </div>
   )
 }
@@ -40,17 +52,18 @@ function Roll({ value }: { value: number }) {
   return <>{usd(shown)}</>
 }
 
-/** Where the lifetime money goes. The segments slide to their new shares when a design changes. */
+/** Where the lifetime money goes. The segments slide to their new shares when a design changes; the figures under them
+ *  end on the panel's right edge, like every other figure in a row. */
 function CostBar({ parts }: { parts: { label: string; value: number; tone: string }[] }) {
   return (
-    <div className="mt-2 flex flex-col gap-1.5" data-testid="cost-split">
+    <div className="mt-2 flex flex-col gap-2" data-testid="cost-split">
       <div className="flex h-1.5 gap-0.5" aria-hidden>
         {parts.map(p => <span key={p.label} className={cn('rounded-full transition-[flex-grow] duration-500 ease-out', p.tone)} style={{ flexGrow: Math.max(p.value, 0), flexBasis: 0 }} />)}
       </div>
-      <dl className="num flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+      <dl className="num flex flex-col text-xs/5">
         {parts.map(p => (
-          <div key={p.label} className="flex items-center gap-1.5">
-            <dt className="flex items-center gap-1.5"><span className={cn('size-1.5 rounded-full', p.tone)} />{p.label}</dt><dd className="text-foreground">{usd(p.value)}</dd>
+          <div key={p.label} className="flex items-center justify-between gap-2">
+            <dt className="flex items-center gap-2 text-muted-foreground"><span className={cn('size-1.5 shrink-0 rounded-full', p.tone)} />{p.label}</dt><dd>{usd(p.value)}</dd>
           </div>
         ))}
       </dl>
@@ -58,39 +71,77 @@ function CostBar({ parts }: { parts: { label: string; value: number; tone: strin
   )
 }
 
-/** The solve drawn as it ran: the design's cost steps down, the proven lower bound climbs, and the proof is where they meet. */
-function Convergence({ trace, onReplay }: { trace: TracePoint[]; onReplay?: () => void }) {
-  const W = 280, H = 56, c = convergence(trace, W, H)
+type ChartProps = {
+  trace: TracePoint[]
+  /** The line under the chart: how long the solve ran and how it ended. */
+  note: string
+  /** The design's cost as the solver counts it and as the checker does. They differ by a few dollars under the lifetime
+   *  objective, and the chart labels the design with the checked figure, the one in the headline. */
+  checked: { model: number; real: number }
+  /** Tells the plan which second of the solve the pointer is on, so it can show the design held then. */
+  onPeek?: (t: number | null) => void
+}
+
+/** The solve drawn as it ran: the design's cost steps down, the proven lower bound climbs, and the proof is where they
+ *  meet. Each line carries its value at its end; move along the chart to read any second of the solve. */
+function Convergence({ trace, note, checked, onPeek }: ChartProps) {
+  const W = 280, H = 72, c = convergence(trace, W, H)
+  const [t, setT] = useState<number | null>(null)
   if (!c) return null
-  const last = trace[trace.length - 1]
+  const last = trace[trace.length - 1], p = c.at(t ?? c.tMax)
+  const scrub = (v: number | null) => { setT(v); onPeek?.(v) }
+  const cost = p.cost != null && Math.abs(p.cost - checked.model) < 0.005 ? checked.real : p.cost
+  const closed = p.cost != null && p.cost - p.bound < 0.005, gap = cost == null || closed ? null : cost - p.bound
+  // The two value labels keep a line's height between them and stay inside the chart.
+  let top = p.yCost ?? 0, low = p.yBound
+  if (!closed && low - top < 16) { top = (top + low) / 2 - 8; low = top + 16 }
+  top = Math.max(8, Math.min(H - 24, top)); low = closed ? low : Math.min(H - 8, Math.max(low, top + 16))
+  const pct = (v: number) => `${v / H * 100}%`
   return (
-    <figure className="my-1 flex flex-col gap-1" data-testid="convergence">
-      <div className="relative">
-      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="h-14 w-full overflow-visible" role="img"
-        aria-label={`Solve after ${last[0]} s: design ${last[1] == null ? 'not found yet' : usd(last[1], 2)}, lower bound ${usd(last[2], 2)}`}>
-        <path d={c.bound} fill="none" strokeWidth="1.5" vectorEffect="non-scaling-stroke" strokeLinejoin="round" className="stroke-brand" />
-        {c.cost && <path d={c.cost} fill="none" strokeWidth="1.5" vectorEffect="non-scaling-stroke" className="stroke-foreground" />}
-      </svg>
-      {c.met && c.end.cost != null && <span className="tag-in absolute size-2 -translate-1/2 rounded-full bg-ok ring-2 ring-background" style={{ left: `${c.end.x / W * 100}%`, top: `${c.end.cost / H * 100}%` }} />}
+    <figure className="flex flex-col gap-1" data-testid="convergence">
+      <div className="flex">
+        <div className="relative min-w-0 flex-1 cursor-crosshair rounded-sm has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50"
+          onPointerMove={e => { const r = e.currentTarget.getBoundingClientRect(); scrub(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * c.tMax) }}
+          onPointerLeave={() => scrub(null)}>
+          <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="block h-18 w-full overflow-visible" role="img"
+            aria-label={`Solve after ${last[0]} s: design ${last[1] == null ? 'not found yet' : usd(last[1], 2)}, lower bound ${usd(last[2], 2)}`}>
+            {c.band && <path d={c.band} className="fill-foreground/5" />}
+            <path d={c.bound} fill="none" strokeWidth="1.5" vectorEffect="non-scaling-stroke" strokeLinejoin="round" className="stroke-brand" />
+            {c.cost && <path d={c.cost} fill="none" strokeWidth="1.5" vectorEffect="non-scaling-stroke" className="stroke-foreground" />}
+          </svg>
+          {t != null && <span className="pointer-events-none absolute inset-y-0 w-px bg-border" style={{ left: `${p.x / W * 100}%` }} />}
+          {t != null && p.yCost != null && <span className="pointer-events-none absolute size-1.5 -translate-1/2 rounded-full bg-foreground ring-2 ring-background" style={{ left: `${p.x / W * 100}%`, top: pct(p.yCost) }} />}
+          {t != null && !closed && <span className="pointer-events-none absolute size-1.5 -translate-1/2 rounded-full bg-brand ring-2 ring-background" style={{ left: `${p.x / W * 100}%`, top: pct(p.yBound) }} />}
+          {t == null && c.met && c.end.cost != null && <span className="tag-in pointer-events-none absolute size-2 -translate-1/2 rounded-full bg-ok ring-2 ring-background" style={{ left: `${c.end.x / W * 100}%`, top: pct(c.end.cost) }} />}
+          <input type="range" className="sr-only" aria-label="Second of the solve" min={0} max={c.tMax} step={c.tMax / 40} value={t ?? c.tMax}
+            aria-valuetext={`${p.t.toFixed(1)} s: design ${cost == null ? 'not found yet' : usd(cost)}, lower bound ${usd(p.bound)}`}
+            onChange={e => scrub(+e.target.value)} onBlur={() => scrub(null)} />
+        </div>
+        <div className="num relative w-14 shrink-0 text-right text-xs/4" aria-hidden>
+          {cost != null && <span className="absolute right-0 -translate-y-1/2 font-medium" style={{ top: pct(top) }}>{usd(cost)}</span>}
+          {!closed && <span className="absolute right-0 -translate-y-1/2 text-brand" style={{ top: pct(low) }}>{usd(p.bound)}</span>}
+        </div>
       </div>
-      <figcaption className="num flex gap-3 text-xs text-muted-foreground">
+      <figcaption className="num flex h-6 items-center gap-3 text-xs whitespace-nowrap text-muted-foreground">
         <span className="flex items-center gap-1.5"><span className="h-0.5 w-3 rounded-full bg-foreground" />Design cost</span>
         <span className="flex items-center gap-1.5"><span className="h-0.5 w-3 rounded-full bg-brand" />Lower bound</span>
-        {onReplay
-          ? <Button variant="ghost" size="xs" className="-my-1 -mr-2 ml-auto text-foreground" onClick={onReplay}><PlayIcon data-icon="inline-start" />Replay</Button>
-          : <span className="ml-auto">{last[0].toFixed(1)} s</span>}
+        <span className="ml-auto">{t != null ? `${p.t.toFixed(1)} s` : note}</span>
       </figcaption>
+      {gap != null && <dl data-testid="gap"><Fact k="Gap to bound" v={`${usd(gap)} · ${(gap / cost! * 100).toFixed(gap / cost! < 0.1 ? 1 : 0)} %`} /></dl>}
     </figure>
   )
 }
 
 type ResultProps = {
-  solution: Solved | null; stale: boolean; proving: boolean; trace: TracePoint[]; onReplay?: () => void; baseline?: { name: string; build: number; life: number }
+  solution: Solved | null; stale: boolean; proving: boolean; trace: TracePoint[]; onReplay?: () => void; baseline?: Baseline
   /** The design was edited by hand: there is no proof to show, only what the checker found. */
   manual?: boolean
+  /** The solver ran out of time: give it longer. */
+  onMore?: () => void
+  onPeek?: (t: number | null) => void
 }
 
-export function ResultPanel({ solution, stale, proving, trace, onReplay, baseline, manual }: ResultProps) {
+export function ResultPanel({ solution, stale, proving, trace, onReplay, baseline, manual, onMore, onPeek }: ResultProps) {
   if (!solution) {
     return (
       <div className="flex flex-col gap-3" aria-busy>
@@ -101,26 +152,38 @@ export function ResultPanel({ solution, stale, proving, trace, onReplay, baselin
       </div>
     )
   }
-  const v = solution.verify, life = solution.objective === 'lifetime'
+  const v = solution.verify, life = solution.objective === 'lifetime', broken = v.errors.length
   const worst = solution.loads.reduce((a, b) => (headroom(b.drop_pct, b.limit_pct) > headroom(a.drop_pct, a.limit_pct) ? b : a))
   const proven = !proving && solution.gap_pct === 0
-  // While the solver works, the bound and the gap are its latest, not the last finished solve's.
-  // Before it has a design of its own (stale), the old design stays on screen and only the bound is news.
+  // While the solver works, the chart is its latest, not the last finished solve's.
   const live = proving || stale, now = trace[trace.length - 1]
-  const bound = live ? now?.[2] ?? null : solution.bound_usd
-  const gap = !live ? solution.gap_pct : stale || bound == null ? null : Math.max(0, (solution.cost_usd - bound) / solution.cost_usd * 100)
   const sum = (f: (b: Solved['bom'][number]) => number) => solution.bom.reduce((t, b) => t + f(b), 0)
   const headline = life ? v.lifetime_usd : v.cost_usd, delta = baseline && Math.round(headline - (life ? baseline.life : baseline.build))
+  const other = life ? v.cost_usd : v.lifetime_usd, kw = solution.loads.reduce((t, l) => t + l.kw, 0), near = headroom(worst.drop_pct, worst.limit_pct)
+  const secs = `${(+solution.solver_seconds).toFixed(1)} s`
   return (
-    <div className={cn('flex flex-col gap-5 transition-opacity duration-200', stale && 'opacity-50')} aria-busy={stale}>
-      <section className="flex flex-col gap-1">
-        <Heading>{life ? 'Lifetime cost' : 'Build cost'}</Heading>
-        <div className="num text-3xl font-semibold tracking-tight" data-testid="headline"><Roll value={headline} /></div>
-        <div className="text-muted-foreground">{life ? 'Build plus 25 years of losses, present value' : solution.tray_usd ? 'Cable, installation and new tray' : 'Cable and installation'}</div>
+    <div className={cn('flex flex-col transition-opacity duration-200', stale && 'opacity-50')} aria-busy={stale}>
+      <section className="flex flex-col gap-1 pb-4">
+        <Heading action={life && <span className="text-xs text-muted-foreground">25 yr, present value</span>}>{life ? 'Lifetime cost' : 'Build cost'}</Heading>
+        <div className="num text-3xl/9 font-semibold tracking-tight" data-testid="headline"><Roll value={headline} /></div>
         {baseline && delta != null && (
           <div className="num" data-testid="delta">
             {delta === 0 ? 'Same as' : <span className="font-medium">{delta > 0 ? '+' : '−'}{usd(Math.abs(delta))}</span>} <span className="text-muted-foreground">{delta === 0 ? '' : 'vs '}{baseline.name}</span>
           </div>
+        )}
+        {/* The one line that says whether this design can be built and whether a cheaper one can exist. Colour only for a broken rule. */}
+        <div className="flex min-h-5 items-center gap-1.5" data-testid="verdict">
+          {stale ? <><Spinner role="presentation" aria-label={undefined} />Searching for a design</>
+            : broken ? <><TriangleAlertIcon className="size-4 shrink-0 text-destructive" /><span className="font-medium text-destructive">{broken} {broken === 1 ? 'violation' : 'violations'}</span></>
+            : <>
+              {proving ? <Spinner role="presentation" aria-label={undefined} /> : <CircleCheckIcon className={cn('size-4 shrink-0', proven || manual ? 'text-ok' : 'text-muted-foreground')} />}
+              <span>Meets every rule{!manual && <span className="text-muted-foreground"> · {proving ? 'proving optimality' : proven ? 'proven optimal' : 'not proven optimal'}</span>}</span>
+            </>}
+        </div>
+        {manual && broken > 0 && (
+          <ul className="num flex flex-col gap-1 text-xs text-destructive" data-testid="violations">
+            {v.errors.map(e => <li key={e}>{said(e)}</li>)}
+          </ul>
         )}
         <CostBar parts={[
           { label: 'Cable', value: sum(b => b.cable_usd), tone: 'bg-foreground' },
@@ -130,44 +193,29 @@ export function ResultPanel({ solution, stale, proving, trace, onReplay, baselin
         ]} />
       </section>
 
-      <section className="grid grid-cols-2 divide-y border-y *:nth-[-n+2]:border-t-0 [&>*:nth-child(odd)]:border-r [&>*:nth-child(odd)]:pr-4 [&>*:nth-child(even)]:pl-4">
-        <Stat label={life ? 'Build cost' : 'Lifetime cost'} value={usd(life ? v.cost_usd : v.lifetime_usd)} sub={life ? undefined : '25 yr, present value'} />
-        <Stat label="Worst voltage drop" value={`${worst.drop_pct.toFixed(2)} %`} sub={`${worst.id}, limit ${worst.limit_pct} %`} />
-        <Stat label="Cable laid" value={`${solution.cable_m.toLocaleString('en-US')} m`} sub={`${solution.rows.length} runs`} />
-        <Stat label="Losses at full load" value={`${(v.loss_w / 1000).toFixed(2)} kW`} />
+      {/* Two columns on whole pixels, whatever width the panel is dragged to. */}
+      <section className="grid grid-cols-[round(down,50%,1px)_1fr] border-t [&>*:nth-child(n+3)]:border-t [&>*:nth-child(odd)]:border-r [&>*:nth-child(odd)]:pr-4 [&>*:nth-child(even)]:pl-4">
+        <Stat label={life ? 'Build cost' : 'Lifetime cost'} value={usd(other)} beside={change(other, baseline && (life ? baseline.build : baseline.life), a => usd(a))}
+          sub={life ? 'Cable and installation' : '25 yr, present value'} />
+        <Stat label="Worst voltage drop" value={`${worst.drop_pct.toFixed(2)} %`} beside={`of ${worst.limit_pct} %`}
+          sub={<><span className="h-1 w-8 overflow-hidden rounded-full bg-muted" aria-hidden><span className={cn('block h-full rounded-full', near >= 0.9 ? 'bg-warn' : 'bg-foreground/60')} style={{ width: `${Math.min(1, near) * 100}%` }} /></span>{worst.id}</>} />
+        <Stat label="Cable laid" value={`${solution.cable_m.toLocaleString('en-US')} m`} beside={change(solution.cable_m, baseline?.cable_m, a => `${a.toFixed(1)} m`)}
+          sub={`${solution.rows.length} runs`} />
+        <Stat label="Losses at full load" value={`${(v.loss_w / 1000).toFixed(2)} kW`} beside={change(v.loss_w, baseline?.loss_w, a => `${(a / 1000).toFixed(2)} kW`)}
+          sub={`${(v.loss_w / 10 / kw).toFixed(1)} % of ${kw.toFixed(1)} kW`} />
       </section>
 
-      {manual ? (
-        <section className="flex flex-col gap-1">
-          <Heading>Independent check</Heading>
-          <div className="flex items-center gap-2 py-1 font-medium">
-            {v.errors.length === 0 ? <CircleCheckIcon className="size-4 text-ok" /> : <TriangleAlertIcon className="size-4 text-destructive" />}
-            {v.errors.length === 0 ? 'Meets every rule' : `${v.errors.length} ${v.errors.length === 1 ? 'violation' : 'violations'}`}
-          </div>
-          {v.errors.length > 0 && (
-            <ul className="num flex flex-col gap-1 text-xs text-destructive" data-testid="violations">
-              {v.errors.map(e => <li key={e}>{said(e)}</li>)}
-            </ul>
-          )}
+      {!manual && (
+        <section className="flex flex-col gap-1 border-t pt-4">
+          <Heading action={(
+            <span className="flex items-center gap-2">
+              {onMore && !live && !proven && <Button variant="outline" size="xs" onClick={onMore}>Keep solving</Button>}
+              {onReplay && <Button variant="ghost" size="xs" className="-mr-2" onClick={onReplay}><PlayIcon data-icon="inline-start" />Replay</Button>}
+            </span>
+          )}>Proof</Heading>
+          <Convergence trace={trace} checked={{ model: solution.cost_usd, real: headline }} onPeek={onPeek}
+            note={live ? `${(now?.[0] ?? 0).toFixed(1)} s` : secs} />
         </section>
-      ) : (
-      <section className="flex flex-col gap-1">
-        <Heading>Verification</Heading>
-        <div className="flex items-center gap-2 py-1 font-medium">
-          {live ? <Spinner role="presentation" aria-label={undefined} /> : proven ? <CircleCheckIcon className="size-4 text-ok" /> : <TriangleAlertIcon className="size-4 text-warn" />}
-          {stale ? 'Searching for a design' : proving ? 'Proving optimality' : proven ? 'Proven optimal' : `Best found, ${solution.status.toLowerCase()}`}
-        </div>
-        <Convergence trace={trace} onReplay={onReplay} />
-        <dl>
-          <Fact k="Lower bound" v={usd(bound, 2)} />
-          <Fact k="Gap to bound" v={gap == null ? '–' : `${gap.toFixed(2)} %`} />
-          {solution.heuristic_cost_usd != null && <Fact k="Heuristic start" v={usd(solution.heuristic_cost_usd, 2)} />}
-          <Fact k="Solve time" v={`${live ? (now?.[0] ?? 0).toFixed(1) : solution.solver_seconds} s`} />
-          <Fact k="Independent check" v={v.errors.length === 0
-            ? <span className="inline-flex items-center gap-1 text-ok"><CheckIcon className="size-3.5" />0 violations</span>
-            : <span className="text-destructive">{v.errors.length} violations</span>} />
-        </dl>
-      </section>
       )}
     </div>
   )

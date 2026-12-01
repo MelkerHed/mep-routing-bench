@@ -188,11 +188,11 @@ def _run(key: str, progress) -> dict:
     req = SolveRequest.model_validate_json(key)
     p = params(req)
     try:  # the heuristic gives up (raises) when rules disconnect the floor
-        quick = heuristic(p)
+        quick = heuristic(p, req.objective)
     except (ValueError, LookupError, nx.NetworkXException):
         quick = None
-    # It sizes for build cost only: under the lifetime objective its design still starts the solver, which then has
-    # one to show in under a second instead of eight, but its cost is not a figure to report.
+    # Under the lifetime objective its cost is the true lifetime cost, the solver's a tangent under-estimate of it:
+    # the design starts the solver and is shown first, but the two figures are not one series to report.
     h = quick if req.objective == "build" else None
     trace: list = []
     steps: list = []  # each design on the way, cheapest last: what a replay of the solve shows
@@ -200,17 +200,18 @@ def _run(key: str, progress) -> dict:
 
     def step(r: dict) -> dict | None:
         """The design packaged for the app if it is the first or cheaper than the last one shown, else None."""
-        if steps and r["cost_usd"] >= steps[-1]["cost_usd"]:
+        runs = lambda d: {(a["from"], a["to"], a["size_mm2"]) for a in d["arcs"]}  # noqa: E731
+        if steps and (r["cost_usd"] >= steps[-1]["cost_usd"] or runs(r["design"]) == runs(steps[-1]["design"])):
             return None
         steps.append(package(p, req, r, h, []))
         return steps[-1]
 
     if not req.proof:
-        if not h or not h["design"]:
+        if not quick or not quick["design"]:
             return {"status": "pending", "design": None, "message": "The quick heuristic found nothing; waiting for the solver."}
-        r = {**h, "status": "Heuristic", "bound_usd": None}
+        r = {**quick, "status": "Heuristic", "bound_usd": None}
     else:
-        first = step({**h, "status": "Heuristic", "bound_usd": None}) if h and h["design"] else None
+        first = step({**quick, "status": "Heuristic", "bound_usd": None}) if quick and quick["design"] else None
         if progress and first:
             progress({"type": "design", "solution": first})
 
@@ -223,8 +224,10 @@ def _run(key: str, progress) -> dict:
             return stopped
 
         try:
-            r = solve(p, objective=req.objective, time_limit=req.time_limit,
-                      start=quick["design"] if quick and quick["design"] else None, progress=hear)
+            # "Keep solving": a longer solve starts from what the 20 s one for the same rules ended on.
+            prior = CACHE.get(key_of(req.model_copy(update={"time_limit": 20}))) if req.time_limit > 20 else None
+            start = prior["design"] if prior and prior.get("design") else quick["design"] if quick and quick["design"] else None
+            r = solve(p, objective=req.objective, time_limit=req.time_limit, start=start, progress=hear)
         except Exception as e:  # a rule set the tree heuristic cannot satisfy reaches here too
             raise HTTPException(500, f"solver failed: {e}") from e
     if stopped:

@@ -38,8 +38,12 @@ const START: Book = {
     { id: 'lifetime', name: 'Lifetime cost', rules: DEFAULT_RULES, objective: 'lifetime' },
   ],
 }
-const requestOf = (s: Scenario): SolveRequest => ({ floor: FLOOR, rules: s.rules, objective: s.objective, time_limit: 20 })
-const summarize = (r: Solution): Summary => (r.design ? { build: (r as Solved).verify.cost_usd, life: (r as Solved).verify.lifetime_usd } : null)
+/** What marks a scenario for a longer solve: its rules and objective, so a change to either goes back to the short one. */
+const longKey = (s: Pick<Scenario, 'rules' | 'objective'>) => JSON.stringify([s.rules, s.objective])
+const requestOf = (s: Scenario, long = ''): SolveRequest => ({ floor: FLOOR, rules: s.rules, objective: s.objective, time_limit: longKey(s) === long ? 60 : 20 })
+const summarize = (r: Solution): Summary => (r.design ? yardstick(r as Solved) : null)
+/** What another design is compared with: the figures the result panel puts a change beside. */
+const yardstick = (r: Solved) => ({ build: r.verify.cost_usd, life: r.verify.lifetime_usd, cable_m: r.cable_m, loss_w: r.verify.loss_w })
 
 /** Scenarios survive a reload. Anything that is not the shape we wrote is ignored; the API validates the rules themselves. */
 function stored(): Book {
@@ -72,6 +76,8 @@ export default function App() {
   const [trace, setTrace] = useState<TracePoint[]>([])
   const [replaying, setReplaying] = useState(false)
   const [cleared, setCleared] = useState(false)
+  const [long, setLong] = useState('') // the scenario given a minute instead of 20 s: "Keep solving"
+  const [peek, setPeek] = useState<Solved | null>(null) // the design the solver held at the second the chart is pointed at
   const replayTimers = useRef<number[]>([])
   const [exporting, setExporting] = useState(false)
   const [colorBy, setColorBy] = useState<ColorBy>('size')
@@ -100,11 +106,11 @@ export default function App() {
   }), [])
   const setRules = useCallback((f: (r: Rules) => Rules) => edit(s => ({ ...s, rules: f(s.rules) })), [edit])
   const setObjective = useCallback((o: Objective) => edit(s => ({ ...s, objective: o })), [edit])
-  const request = useMemo<SolveRequest>(() => ({ floor: FLOOR, rules, objective, time_limit: 20 }), [rules, objective])
+  const request = useMemo<SolveRequest>(() => requestOf({ rules, objective } as Scenario, long), [rules, objective, long])
 
   useEffect(() => {
     const ac = new AbortController(), t0 = Date.now(), key = JSON.stringify(request)
-    replayTimers.current.forEach(clearTimeout); setReplaying(false); setCleared(false)
+    replayTimers.current.forEach(clearTimeout); setReplaying(false); setCleared(false); setPeek(null)
     editSeq.current++; setEditing(false); setEdits([]) // edits by hand belong to the rules they were made under
     setPhase('solving'); setError(null); setElapsed(0); setTrace([])
     const tick = setInterval(() => setElapsed(Math.round((Date.now() - t0) / 1000)), 1000)
@@ -133,12 +139,12 @@ export default function App() {
     if (phase !== 'done') return
     // Not the open scenario: the solve above is already on it, and a second request for the same rules would only wait on that one.
     const open = JSON.stringify(request)
-    const next = book.list.map(requestOf).find(r => JSON.stringify(r) !== open && !(JSON.stringify(r) in summaries))
+    const next = book.list.map(s => requestOf(s, long)).find(r => JSON.stringify(r) !== open && !(JSON.stringify(r) in summaries))
     if (!next) return
     const ac = new AbortController(), key = JSON.stringify(next)
     solve(next, ac.signal).then(r => setSummaries(m => ({ ...m, [key]: summarize(r) })), () => { if (!ac.signal.aborted) setSummaries(m => ({ ...m, [key]: null })) })
     return () => ac.abort()
-  }, [phase, book.list, summaries, request])
+  }, [phase, book.list, summaries, request, long])
 
   const solved = solution?.design ? (solution as Solved) : null
   // Play a finished solve back at a pace the eye can follow: each design the solver held, then the answer.
@@ -152,6 +158,7 @@ export default function App() {
       setTrace(full.trace.filter(p => p[0] < until)) // the solve up to the moment the next design replaced this one
     }, 250 + i * 1600))
   } : undefined
+  const peekAt = useCallback((t: number | null) => setPeek(t == null || !steps || steps.length < 2 ? null : steps.findLast(s => s.solver_seconds <= t) ?? steps[0]), [steps])
   const infeasible = phase === 'done' && solution != null && !solution.design
   // What the plan, the schedules and the figures show: the solver's design, or the user's edit of it.
   const shown = editing ? edits[edits.length - 1] ?? solved : solved
@@ -331,7 +338,7 @@ export default function App() {
   const busy = phase === 'solving'
   const pick = (id: string) => { setBook(b => ({ ...b, active: id })); setSelected(null) }
   // The first scenario is the yardstick: every other one reads as a difference from it.
-  const first = book.list[0], base = first.id === current.id ? undefined : summaries[JSON.stringify(requestOf(first))]
+  const first = book.list[0], base = first.id === current.id ? undefined : summaries[JSON.stringify(requestOf(first, long))]
   const broken = shown?.verify.errors.length ?? 0, delta = shown && solved ? Math.round(headline(shown) - headline(solved)) : 0
   const pill = shown != null && (full || editing) // the figures ride on the drawing when the panel is away or the design is the user's
   const status = (
@@ -341,13 +348,13 @@ export default function App() {
         : error ? <><span className="size-1.5 rounded-full bg-destructive" />Solve failed</>
         : !solved ? <><span className="size-1.5 rounded-full bg-destructive" />No feasible design</>
         : solved.gap_pct === 0 ? <><span className="size-1.5 rounded-full bg-ok" />Proven optimal</>
-        : <><span className="size-1.5 rounded-full bg-warn" />Best found{solved.gap_pct != null && ` · gap ${solved.gap_pct.toFixed(2)} %`}</>}
+        : <><span className="size-1.5 rounded-full bg-muted-foreground" />Best found · not proven</>}
     </Badge>
   )
   return (
     <TooltipProvider delayDuration={300}>
     <SidebarProvider open={menu && !full} onOpenChange={setMenu} style={{ '--sidebar-width': `${layout.left}px` } as React.CSSProperties} className="text-sm">
-      <AppSidebar floor={floor} scenarios={book.list} active={current} summaryOf={s => summaries[JSON.stringify(requestOf(s))]}
+      <AppSidebar floor={floor} scenarios={book.list} active={current} summaryOf={s => summaries[JSON.stringify(requestOf(s, long))]}
         onSelect={pick}
         onAdd={() => add({ name: `Copy of ${current.name}`.slice(0, 40), rules, objective })} onDelete={remove}
         setRules={setRules} setObjective={setObjective} onAllow={toggleBan} onPick={id => setSelected({ kind: 'edge', id })} onDraw={draw} />
@@ -428,7 +435,7 @@ export default function App() {
               )}
               {!floor ? <div className="flex size-full items-center justify-center" aria-busy><Spinner className="size-5 text-muted-foreground" /></div> : <>
                 <TabsContent value="plan" className="min-h-0">
-                  <Plan floor={floor} solution={cleared ? null : shown} colorBy={colorBy} banned={banned} pinned={pinned} selected={selected} onSelect={setSelected} onToggleBan={toggleBan} edit={byHand} />
+                  <Plan floor={floor} solution={cleared ? null : !editing && peek || shown} colorBy={colorBy} banned={banned} pinned={pinned} selected={selected} onSelect={setSelected} onToggleBan={toggleBan} edit={byHand} />
                 </TabsContent>
                 <TabsContent value="3d" className="min-h-0">
                   <Suspense fallback={<div className="flex size-full items-center justify-center"><Spinner className="size-5 text-muted-foreground" /></div>}>
@@ -452,11 +459,12 @@ export default function App() {
           <aside aria-label="Result" className={cn('relative flex min-h-0 min-w-0 flex-col', full ? 'lg:overflow-hidden' : 'border-t lg:border-t-0 lg:border-l')}>
             {!full && <Splitter pane="right" label="Resize the result panel" value={layout.right} onChange={right => setLayout({ right })} className="left-0" />}
             {/* A fixed width, so the panel slides away in full screen instead of being squeezed. */}
-            <div inert={full} data-dim tabIndex={0} className={cn('flex flex-col gap-5 p-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset lg:min-h-0 lg:w-[calc(var(--pane)-1px)] lg:flex-1 lg:overflow-y-auto', full && 'max-lg:hidden')}>
+            <div inert={full} data-dim tabIndex={0} className={cn('flex flex-col gap-4 p-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset lg:min-h-0 lg:w-[calc(var(--pane)-1px)] lg:flex-1 lg:overflow-y-auto', full && 'max-lg:hidden')}>
               {floor && <Inspector floor={floor} solution={shown} selected={selected} banned={banned} onToggleBan={toggleBan} edit={byHand} />}
               {infeasible ? <p className="text-muted-foreground">No design under these rules.</p>
-                : editing && solved ? <ResultPanel manual solution={shown} stale={false} proving={false} trace={[]} baseline={{ name: "the solver's design", build: solved.verify.cost_usd, life: solved.verify.lifetime_usd }} />
-                : <ResultPanel solution={solved} stale={busy && solved != null} proving={phase === 'proving'} trace={phase === 'done' ? solved?.trace ?? [] : trace} onReplay={replay} baseline={base ? { name: first.name, ...base } : undefined} />}
+                : editing && solved ? <ResultPanel manual solution={shown} stale={false} proving={false} trace={[]} baseline={{ name: "the solver's design", ...yardstick(solved) }} />
+                : <ResultPanel solution={solved} stale={busy && solved != null} proving={phase === 'proving'} trace={phase === 'done' ? solved?.trace ?? [] : trace} onReplay={replay} baseline={base ? { name: first.name, ...base } : undefined}
+                    onMore={long === longKey(current) ? undefined : () => setLong(longKey(current))} onPeek={peekAt} />}
             </div>
             {floor && <Assistant floor={floor} rules={rules} objective={objective} log={book.list.filter(s => s.ask)} active={current.id} onApply={applyAssist} onSelect={pick} floating={full} />}
           </aside>

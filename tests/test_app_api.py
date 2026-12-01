@@ -86,6 +86,14 @@ def test_quick_mode_returns_a_verified_heuristic_design_fast():
     assert r["status"] == "Heuristic" and r["gap_pct"] is None and r["verify"]["errors"] == []
 
 
+def test_under_lifetime_cost_the_quick_design_is_sized_for_losses_and_stays_within_the_rules():
+    build = c.post("/api/solve", json={"proof": False}).json()
+    life = c.post("/api/solve", json={"proof": False, "objective": "lifetime"}).json()
+    assert life["status"] == "Heuristic" and life["verify"]["errors"] == []
+    assert life["verify"]["lifetime_usd"] < 0.75 * build["verify"]["lifetime_usd"]  # thicker cable pays for itself in losses
+    assert life["cost_usd"] == pytest.approx(life["verify"]["lifetime_usd"], abs=0.01)  # its own figure is the checker's
+
+
 def test_an_infeasible_floor_still_exports_the_building_without_cables(tmp_path):
     cut = {"rules": {"banned_edges": [["R", "T0_3"], ["R", "T1_3"]]}}
     assert c.post("/api/solve", json=cut).json()["design"] is None

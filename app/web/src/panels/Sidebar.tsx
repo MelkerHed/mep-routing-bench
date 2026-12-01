@@ -11,7 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 /** `ask` and `note` are set on a scenario the assistant made: the instruction, and what it changed. */
 export type Scenario = { id: string; name: string; rules: Rules; objective: Objective; ask?: string; note?: string }
 /** A solved scenario's two costs; null when no design meets its rules; undefined while it is still solving. */
-export type Summary = { build: number; life: number } | null
+export type Summary = { build: number; life: number; cable_m: number; loss_w: number } | null
 
 type Props = {
   floor: Floor | null

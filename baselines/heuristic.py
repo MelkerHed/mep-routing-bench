@@ -15,7 +15,7 @@ import time
 import networkx as nx
 
 from baselines.exact_milp import solve
-from bench.physics import current_a
+from bench.physics import current_a, loss_usd_per_w, loss_w
 
 
 def arcs(p: dict) -> nx.DiGraph:
@@ -76,9 +76,34 @@ def size_on(p: dict, used: set) -> dict:
     return solve({**p, "edges": tree, "nodes": {n: v for n, v in p["nodes"].items() if n in keep}})
 
 
-def run(p: dict) -> dict:
+def upsized(p: dict, r: dict) -> dict:
+    """The design with each cable moved up to the size whose price plus the present value of its own losses is lowest.
+    Thicker cable carries the same current with less drop, so a feasible design stays feasible. cost_usd becomes the
+    lifetime cost."""
+    arcs_, rooms, k = r["design"]["arcs"], p["rooms"], loss_usd_per_w(p["economics"])
+    length = {frozenset(e[:2]): e[2] for e in p["edges"]}
+    amps = {a["to"]: current_a(rooms[a["to"]]["kw"], p["voltage_v"], p["power_factor"]) if a["to"] in rooms else 0.0 for a in arcs_}
+    parent = {a["to"]: a["from"] for a in arcs_}
+    for room in [n for n in amps if n in rooms]:
+        n = parent[room]
+        while n in amps:
+            amps[n] += amps[room]
+            n = parent[n]
+    out, lifetime = [], r["cost_usd"]
+    for a in arcs_:
+        L, now = length[frozenset((a["from"], a["to"]))], next(c for c in p["cables"] if c["size_mm2"] == a["size_mm2"])
+        own = lambda c: L * c["cost_usd_m"] + k * loss_w(amps[a["to"]], c["r_ohm_km"], L)  # noqa: E731
+        best = min((c for c in p["cables"] if c["size_mm2"] >= a["size_mm2"]), key=own)
+        lifetime += own(best) - L * now["cost_usd_m"]
+        out.append({**a, "size_mm2": best["size_mm2"]})
+    return {**r, "design": {"arcs": out}, "cost_usd": lifetime}
+
+
+def run(p: dict, objective: str = "build") -> dict:
     t0 = time.perf_counter()
     trees = [t for t in (shortest_path_tree(p), shared_trunk_tree(p)) if t]
     found = [r for r in (size_on(p, t) for t in trees) if r["design"]]
+    if objective == "lifetime":
+        found = [upsized(p, r) for r in found]
     best = min(found, key=lambda r: r["cost_usd"])
     return {**best, "solver_seconds": time.perf_counter() - t0}
