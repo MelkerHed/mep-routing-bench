@@ -702,8 +702,9 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
             </Tip>
           ))}
         </div>
-        <div ref={ghost} aria-hidden className={cn('num pointer-events-none absolute top-0 left-0 z-20 flex h-7 items-center gap-2 rounded-md border bg-background px-2 text-xs font-medium shadow-lg transition-[opacity,scale,rotate] duration-150 ease-out',
-          nope ? 'border-destructive/40 opacity-100' : carry?.on ? 'scale-105 -rotate-3 opacity-100' : verdict || refused || span ? 'opacity-100' : 'scale-75 opacity-0', refused && !nope && 'border-destructive/40')} data-testid="drag-preview">
+        {/* carried level and at its own size, so its text stays sharp: the shadow alone says it is lifted */}
+        <div ref={ghost} aria-hidden className={cn('num pointer-events-none absolute top-0 left-0 z-20 flex h-7 items-center gap-2 rounded-md border bg-background px-2 text-xs font-medium shadow-lg transition-[opacity,scale] duration-150 ease-out',
+          nope ? 'border-destructive/40 opacity-100' : carry?.on || verdict || refused || span ? 'opacity-100' : 'scale-95 opacity-0', refused && !nope && 'border-destructive/40')} data-testid="drag-preview">
           {nope ? <span key={nope.n} className="nope flex items-center gap-1.5 text-destructive"><BanIcon className="size-3.5" />{nope.why}</span> : <>
             {carry && !grab && <><Cut size={carry.size} cables={floor.cables} />{carry.size} mm²</>}
             {span && <>New tray<span className="text-muted-foreground">{span.m} m · {usd(span.m * floor.tray_usd_m)} when used</span></>}
