@@ -30,8 +30,9 @@ async function solved(p: Page) {
 test('opens on a proven-optimal design that the independent check passes', async ({ page }) => {
   await solved(page)
   expect(await figure(page, 'Build cost')).toBeGreaterThan(1000)
-  await expect(result(page).getByText('0 violations')).toBeVisible()
-  await expect(result(page).getByText('0.00 %')).toBeVisible() // gap to the lower bound
+  await expect(result(page).getByText('Meets every rule')).toBeVisible()
+  await expect(page.getByTestId('verdict')).toHaveText('Meets every rule')
+  await expect(page.getByTestId('gap')).toHaveCount(0)
   await expect(page.locator('[data-load]')).toHaveCount(32)
 })
 
@@ -41,7 +42,7 @@ test('excluding a used tray run re-routes around it and never gets cheaper', asy
   await page.locator('[data-edge="T0_3|T0_4"]').dblclick({ force: true })
   await expect(rules(page)).toContainText('T0_3 – T0_4')
   await expect(status(page)).toContainText('Proven optimal', { timeout: 60_000 })
-  await expect(result(page).getByText('0 violations')).toBeVisible()
+  await expect(result(page).getByText('Meets every rule')).toBeVisible()
   expect(await figure(page, 'Build cost')).toBeGreaterThanOrEqual(before)
   await page.getByRole('button', { name: 'Allow T0_3 to T0_4 again' }).click()
   await expect(page.getByText('Double-click a tray run')).toBeVisible()
@@ -65,6 +66,8 @@ test('scenarios compare against the base design, survive a reload and can be del
   await page.getByRole('button', { name: 'New scenario' }).click()
   await expect(scenarios(page).getByRole('listitem')).toHaveCount(3)
   await page.getByLabel('Smallest cable').click()
+  // each size is shown as its own cable, and every picture has loaded
+  expect(await page.getByRole('option').locator('img').evaluateAll(xs => xs.map(x => (x as HTMLImageElement).naturalWidth > 0))).toEqual(Array(6).fill(true))
   await page.getByRole('option', { name: '6 mm²', exact: true }).click()
   await expect(status(page)).toContainText('Proven optimal', { timeout: 60_000 })
   const dearer = await figure(page, 'Build cost')
@@ -101,7 +104,7 @@ test('an instruction in words becomes a new scenario with the rules the assistan
   await expect(page.getByLabel('Lighting drop')).toHaveValue('2')
   await expect(box).toHaveValue('')
   await expect(status(page)).toContainText('Proven optimal', { timeout: 60_000 })
-  await expect(result(page).getByText('0 violations')).toBeVisible() // the checker, not the model, has the last word
+  await expect(result(page).getByText('Meets every rule')).toBeVisible() // the checker, not the model, has the last word
   expect(await figure(page, 'Build cost')).toBeGreaterThan(base)
   await expect(page.getByTestId('delta')).toContainText('vs Base design')
   await expect(page.getByText('$0.020 this session')).toBeVisible()
@@ -125,8 +128,10 @@ test('the plan colours cables by loading, drop or losses, flags runs near their 
     await expect(cable).not.toHaveAttribute('stroke', bySize!)
   }
   await expect(page.getByLabel('Cable colours')).toContainText('W/m lost')
+  await expect(page.locator('[data-heat] polyline')).not.toHaveCount(0) // losses are heat: the lossy runs glow
   await page.getByRole('radio', { name: 'Size' }).click()
   await expect(cable).toHaveAttribute('stroke', bySize!)
+  await expect(page.locator('[data-heat]')).toHaveCount(0)
   await page.getByRole('button', { name: 'Power flow' }).click()
   await expect(page.locator('.cable-flow')).toHaveCount(0)
 })
@@ -134,7 +139,7 @@ test('the plan colours cables by loading, drop or losses, flags runs near their 
 test('a solve is shown as it happens: the bound climbs to the design cost, and a solved case replays it', async ({ page }) => {
   await solved(page)
   await page.getByLabel('Lighting drop').fill('2.7') // a rule set no other test solves, so the server solves it live
-  await expect(result(page).getByText('Proving optimality')).toBeVisible({ timeout: 15_000 })
+  await expect(status(page)).toContainText('Proving optimality', { timeout: 15_000 }) // said once, in the status bar
   const chart = page.getByTestId('convergence').getByRole('img')
   await expect(chart).toHaveAccessibleName(/lower bound \$/) // drawn while the proof is still running
   await expect(status(page)).toContainText('Proven optimal', { timeout: 30_000 })
@@ -153,8 +158,7 @@ test('replay plays back the designs the solver found: the dropped runs fade out 
   const proven = await figure(page, 'Build cost')
   await page.getByRole('button', { name: 'Replay' }).click()
   await expect(status(page)).toContainText('Replaying the solve')
-  await expect(result(page).getByText('Proving optimality')).toBeVisible()
-  expect(await figure(page, 'Build cost')).toBeGreaterThan(proven) // the first design found
+  await expect.poll(() => figure(page, 'Build cost')).toBeGreaterThan(proven) // the first design found
   await expect(page.locator('[data-gone]').first()).toBeAttached({ timeout: 10_000 }) // runs the cheaper design dropped
   await expect(status(page)).toContainText('Proven optimal', { timeout: 15_000 })
   expect(await figure(page, 'Build cost')).toBe(proven)
@@ -172,7 +176,8 @@ test('a room shows what feeds it under the pointer, and a click selects it', asy
   await page.mouse.click(...at)
   const box = page.getByLabel('Selected room')
   await expect(box).toContainText('Open plan north-west')
-  await expect(box.getByText('Fed by')).toHaveCount(2)
+  await expect(box).toContainText(/Load density\s*\d+ W\/m²/)
+  await expect(box.getByTestId('route')).toHaveCount(2) // each circuit's cables from the board, with the voltage falling along them
   await expect(box).toBeInViewport() // above the result, not under it
   await page.mouse.click(...at)
   await expect(box).toHaveCount(0)
@@ -180,7 +185,7 @@ test('a room shows what feeds it under the pointer, and a click selects it', asy
 
 test('the cost split adds up to the lifetime cost', async ({ page }) => {
   await solved(page)
-  const parts = (await page.getByTestId('cost-split').locator('dd').allInnerTexts()).map(money)
+  const parts = (await page.getByTestId('cost-split').locator('[data-part]').allInnerTexts()).map(money)
   expect(parts).toHaveLength(3)
   expect(Math.abs(parts[0] + parts[1] + parts[2] - await figure(page, 'Lifetime cost'))).toBeLessThanOrEqual(2) // each part is rounded
 })
@@ -204,6 +209,12 @@ test('a load picked in the schedule shows its drop against its limit, and the pl
   await expect(box).toContainText('Lab lighting')
   await expect(box).toContainText(/% of 3 %/)
   await expect(page.getByRole('row', { name: /LAB-L/ })).toHaveAttribute('aria-selected', 'true')
+  // Its route reads run by run from the board, and a run picked there becomes the selection.
+  const run = box.getByLabel('Run, from the board')
+  await run.focus()
+  await expect(run).toHaveAttribute('aria-valuetext', /^C\d+, [\d.]+ mm²: [\d.]+ m, [\d.]+ % drop$/)
+  await run.press('Enter')
+  await expect(page.getByLabel('Selected run')).toContainText(/R → T/)
 })
 
 test('a cable picked on the plan opens its row in the cable schedule', async ({ page }) => {
@@ -213,6 +224,47 @@ test('a cable picked on the plan opens its row in the cable schedule', async ({ 
   await expect(page.getByRole('tab', { name: 'Cable schedule' })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('row', { selected: true })).toContainText('T0_4')
   await expect(page.getByLabel('Selected run')).toContainText(/mm² Cu/)
+  await expect(page.getByLabel('Selected run').getByRole('img')).toHaveAccessibleName(/^Loaded to \d+ % of its rating$/) // its cross-section, filled
+})
+
+test('the design basis draws the supply and the load, and a circuit picked there is found on the plan', async ({ page }) => {
+  await solved(page)
+  await expect(rules(page)).toContainText('% · 12 V') // a 3 % limit is 12 of the 400 volts
+  await expect(page.getByTestId('phases')).toHaveAccessibleName(/the current runs 26° behind its voltage/)
+  const basis = page.getByTestId('demand')
+  await expect(basis).toContainText('99.9 kW')
+  const circuit = page.getByLabel('Circuit, hungriest room first')
+  await circuit.focus()
+  await expect(circuit).toHaveAttribute('aria-valuetext', 'Comms room power: 30.2 kW')
+  await expect(basis).toContainText('Comms room power')
+  await circuit.press('ArrowRight')
+  await expect(basis).toContainText('Comms room lighting')
+  await circuit.press('Enter')
+  await expect(page.getByLabel('Selected load')).toContainText('COM-L')
+  // The catalogue to scale, the sizes this design lays filled in; and what a later dollar is worth today.
+  const size = page.getByLabel('Cable size in the catalogue')
+  await size.focus()
+  await expect(size).toHaveAttribute('aria-valuetext', '2.5 mm²: 24 A · $2.00/m, laid in this design')
+  await expect(page.getByTestId('catalogue')).toContainText('2.5 mm² Cu')
+  await page.getByRole('tab', { name: 'Bill of materials' }).click()
+  await expect(page.getByTestId('catalogue').locator('[data-used]')).toHaveCount(await page.getByRole('row', { name: /mm² Cu/ }).count())
+  const year = page.getByLabel('Year a dollar is lost in')
+  await year.focus()
+  await expect(year).toHaveAttribute('aria-valuetext', 'Year 1: $0.95 today')
+  // A finger has no hover: a press alone reads the drawing.
+  const discs = page.getByTestId('catalogue').locator('div.relative'), box = (await discs.boundingBox())!
+  await discs.dispatchEvent('pointerdown', { clientX: box.x + box.width - 2, clientY: box.y + box.height / 2, pointerType: 'touch' })
+  await expect(page.getByTestId('catalogue')).toContainText('120 mm² Cu')
+})
+
+test('the board is its ways: each feeder with the current it carries, and a way picked there is selected', async ({ page }) => {
+  await solved(page)
+  await page.locator('[data-board]').click({ force: true })
+  const box = page.getByLabel('Selected board')
+  await expect(box).toContainText(/[\d.]+ A per phase/)
+  await expect(box.getByRole('img', { name: /Loaded to/ })).toHaveCount(2)
+  await box.getByRole('button').first().click()
+  await expect(page.getByLabel('Selected run')).toContainText(/R → T/)
 })
 
 test('the bill of materials adds up to the build cost and exports as CSV', async ({ page }) => {
@@ -240,10 +292,30 @@ test('the lifetime objective upsizes cables: higher build cost, lower lifetime c
   await solved(page)
   const [build, life] = [await figure(page, 'Build cost'), await figure(page, 'Lifetime cost')]
   await page.getByRole('radio', { name: 'Lifetime cost' }).click()
-  await expect(result(page).getByText('Build plus 25 years of losses')).toBeVisible({ timeout: 80_000 })
+  await expect(result(page).getByRole('heading', { name: 'Lifetime cost' })).toBeVisible({ timeout: 80_000 }) // the build cost is now a line under the headline
   await expect(status(page)).toContainText(/Proven optimal|Best found/, { timeout: 80_000 })
   expect(await figure(page, 'Build cost')).toBeGreaterThan(build)
   expect(await figure(page, 'Lifetime cost')).toBeLessThan(life)
+  const at = page.getByLabel('Second of the solve') // the chart reads at any second, from the keyboard too
+  await at.focus(); await at.press('Home')
+  await expect(at).toHaveAttribute('aria-valuetext', /^0\.0 s: /)
+  await at.blur()
+  const year = page.getByLabel('Year', { exact: true }) // money over the years reads the same way: built on day one, losses after
+  await year.focus(); await year.press('Home')
+  await expect(year).toHaveAttribute('aria-valuetext', `Year 0: $${(await figure(page, 'Build cost')).toLocaleString('en-US')}`)
+  await year.blur()
+  const load = page.getByLabel('Load, by voltage drop') // and the voltage along the cables: Enter finds the load on the plan
+  await load.focus(); await load.press('Home')
+  const id = (await load.getAttribute('aria-valuetext'))!.split(':')[0]
+  await load.press('Enter')
+  await expect(result(page).getByText('Demand')).toBeVisible()
+  await expect(page.getByTestId('drop-tree')).toContainText(id) // the drawing keeps reading the load that is selected
+  await load.blur()
+  if (await page.getByTestId('gap').count()) { // out of time without a proof: the solver can be given a minute
+    const longer = page.waitForRequest(r => r.url().endsWith('/api/solve/stream') && r.postDataJSON().time_limit === 60)
+    await page.getByRole('button', { name: 'Keep solving' }).click()
+    await longer
+  }
 })
 
 test('a voltage-drop limit outside 0.5 to 10 % is flagged and never sent', async ({ page }) => {

@@ -15,6 +15,8 @@ export type Floor = {
   walls: Wall[]; doors: Door[]; grid: { x: number[]; y: number[] }; routes: Record<string, Pt[]>; trays: Pt[][]
   /** What a new tray costs a metre, and each place one could be drawn: its length, and why not where it cannot run. */
   tray_usd_m: number; tray_options: Record<string, { m: number; why: string | null }>
+  /** What losses cost: the rate they are discounted at and the years they are counted over. */
+  economics: { energy_usd_kwh: number; loss_hours_per_year: number; discount_rate: number; years: number }
 }
 /** A run placed by hand that every design must keep, at that size when one is given. */
 export type Pin = [from: string, to: string, size_mm2: number | null]

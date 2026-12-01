@@ -2,15 +2,18 @@ import { ActivityIcon, BanIcon, EraserIcon, Grid3x3Icon, MaximizeIcon, MinusIcon
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import type { Door, Floor, Pt, Row, Solved, Space } from './api'
-import { cableColor, edgeKey, feedPath, headroom, nearRating, scaleOf, strokeFor, usd, type ColorBy } from './cables'
+import { cableColor, edgeKey, feedPath, headroom, measure, nearRating, scaleOf, strokeFor, usd, type ColorBy } from './cables'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { Toggle } from '@/components/ui/toggle'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { Cut, Piece } from './panels/Figures'
 import { cn } from '@/lib/utils'
 
-export type Selection = { kind: 'load' | 'arc' | 'edge' | 'space'; id: string } | null
+export type Selection = { kind: 'load' | 'arc' | 'edge' | 'space' | 'board'; id: string } | null
+/** The board's name on the drawing. */
+export const BOARD = 'DB-L3'
 /** One change by hand: a node supplied from another, a run on another size, a cable taken out so that its far end
  *  is supplied another way, or a new tray between two junctions. */
 export type Change = { node: string; from: string } | { run: string; size: number } | { cut: string } | { tray: [string, string] }
@@ -372,6 +375,7 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
             <pattern id="core" width="0.5" height="0.5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
               <line x1="0" y1="0" x2="0" y2="0.5" stroke={HAIR} strokeWidth="0.06" />
             </pattern>
+            <filter id="heat" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="0.4" /></filter>
           </defs>
           <rect x={vb.x} y={vb.y} width={vb.w} height={vb.h} fill="url(#desk)" />
           <rect x={0} y={0} width={w} height={d} fill="#ffffff" />
@@ -448,6 +452,16 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
             </text>
           ))}
 
+          {/* Losses are heat: coloured by losses, each run glows as wide and as strong as the watts it sheds per metre. */}
+          {colorBy === 'loss' && (
+            <g data-heat filter="url(#heat)" className="tag-in">
+              {[...used].map(([k, row]) => {
+                const m = Math.min(1, measure('loss', row, scale))
+                return m > 0.08 && <polyline key={k} points={line(floor.routes[k])} fill="none" stroke={tint(row)} strokeOpacity={0.2 + 0.5 * m}
+                  strokeWidth={strokeFor(row.size_mm2) + 0.3 + 1.1 * m} strokeLinecap="round" strokeLinejoin="round" />
+              })}
+            </g>
+          )}
           {/* cables on their real route, white-cased so crossings stay readable */}
           {floor.edges.map(([a, b]) => {
             const k = edgeKey(a, b), row = used.get(k), pts = floor.routes[k]
@@ -549,9 +563,10 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
             const r = floor.nodes[floor.riser]
             return (
               <g style={{ pointerEvents: 'none' }}>
+                {selected?.kind === 'board' && <rect x={r.x - 0.78} y={Y(r.y) - 1.03} width={1.56} height={2.06} rx={0.2} fill={BLUE} fillOpacity={0.14} stroke={BLUE} strokeWidth={0.06} />}
                 <rect x={r.x - 0.5} y={Y(r.y) - 0.75} width={1} height={1.5} fill={INK} />
                 <path d={`M${r.x + 0.12} ${Y(r.y) - 0.42} L${r.x - 0.2} ${Y(r.y) + 0.06} H${r.x + 0.02} L${r.x - 0.12} ${Y(r.y) + 0.42} L${r.x + 0.2} ${Y(r.y) - 0.06} H${r.x - 0.02} Z`} fill="#fff" />
-                <text x={r.x} y={Y(r.y) + 1.3} textAnchor="middle" fontSize={0.4} fill={INK} stroke="#fff" strokeWidth={0.16} strokeLinejoin="round" style={{ fontWeight: 600, letterSpacing: '0.04em', paintOrder: 'stroke' }}>DB-L3</text>
+                <text x={r.x} y={Y(r.y) + 1.3} textAnchor="middle" fontSize={0.4} fill={INK} stroke="#fff" strokeWidth={0.16} strokeLinejoin="round" style={{ fontWeight: 600, letterSpacing: '0.04em', paintOrder: 'stroke' }}>{BOARD}</text>
               </g>
             )
           })()}
@@ -591,6 +606,12 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
             )
           })}
 
+          {/* the board answers a click over the feeders that end in it */}
+          <rect data-board data-pick x={floor.nodes[floor.riser].x - 0.5} y={Y(floor.nodes[floor.riser].y) - 0.75} width={1} height={1.5} fill="transparent" className="cursor-pointer"
+            onClick={e => { e.stopPropagation(); if (!moved.current) onSelect(selected?.kind === 'board' ? null : { kind: 'board', id: floor.riser }) }}>
+            <title>{`${BOARD}, the distribution board`}</title>
+          </rect>
+
           {/* editing: the runs a grabbed node could be supplied from, the line to the pointer, and the handles */}
           {grab?.opts.map(({ u, why }) => {
             const on = aim === u, n = floor.nodes[u], x = n.x, y = Y(n.y), tone = why ? RED : BLUE
@@ -624,7 +645,7 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
       )}
 
       {callout && (
-        <div className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full pb-3" style={{ left: callout.x, top: callout.y }}>
+        <div className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full pb-3" style={{ left: Math.round(callout.x), top: Math.round(callout.y) }}>
           <div className="animate-in rounded-lg border bg-popover px-2.5 py-1.5 text-xs whitespace-nowrap shadow-md duration-150 fade-in zoom-in-95">
             <div className="font-medium">{callout.title}</div>
             <div className="num text-muted-foreground">{callout.line}</div>
@@ -676,15 +697,16 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
                   if (picked) place({ run: edgeKey(picked.from, picked.to), size: c.size_mm2 })
                   else toast('Pick a cable first, or drag a size onto one')
                 }}>
-                <span className="h-1.5 w-4 rounded-full" style={{ background: c.color }} />{c.size_mm2}
+                <Piece size={c.size_mm2} cables={floor.cables} />{c.size_mm2}
               </Button>
             </Tip>
           ))}
         </div>
-        <div ref={ghost} aria-hidden className={cn('num pointer-events-none absolute top-0 left-0 z-20 flex h-7 items-center gap-2 rounded-md border bg-background px-2 text-xs font-medium shadow-lg transition-[opacity,scale,rotate] duration-150 ease-out',
-          nope ? 'border-destructive/40 opacity-100' : carry?.on ? 'scale-105 -rotate-3 opacity-100' : verdict || refused || span ? 'opacity-100' : 'scale-75 opacity-0', refused && !nope && 'border-destructive/40')} data-testid="drag-preview">
+        {/* carried level and at its own size, so its text stays sharp: the shadow alone says it is lifted */}
+        <div ref={ghost} aria-hidden className={cn('num pointer-events-none absolute top-0 left-0 z-20 flex h-7 items-center gap-2 rounded-md border bg-background px-2 text-xs font-medium shadow-lg transition-[opacity,scale] duration-150 ease-out',
+          nope ? 'border-destructive/40 opacity-100' : carry?.on || verdict || refused || span ? 'opacity-100' : 'scale-95 opacity-0', refused && !nope && 'border-destructive/40')} data-testid="drag-preview">
           {nope ? <span key={nope.n} className="nope flex items-center gap-1.5 text-destructive"><BanIcon className="size-3.5" />{nope.why}</span> : <>
-            {carry && !grab && <><span className="h-1.5 w-4 rounded-full" style={{ background: floor.cables.find(c => c.size_mm2 === carry.size)?.color }} />{carry.size} mm²</>}
+            {carry && !grab && <><Cut size={carry.size} cables={floor.cables} />{carry.size} mm²</>}
             {span && <>New tray<span className="text-muted-foreground">{span.m} m · {usd(span.m * floor.tray_usd_m)} when used</span></>}
             {refused ? <span className="flex items-center gap-1.5 text-destructive"><BanIcon className="size-3.5" />{refused}</span> : verdict && <>
               <span className="text-muted-foreground">{verdict.delta === 0 ? 'same cost' : `${verdict.delta > 0 ? '+' : '−'}${usd(Math.abs(verdict.delta))}`}</span>

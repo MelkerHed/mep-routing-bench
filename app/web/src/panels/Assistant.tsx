@@ -59,7 +59,7 @@ export function Assistant({ floor, rules, objective, log, active, onApply, onSel
     <section aria-label="Assistant" className={cn('flex shrink-0 flex-col gap-2', floating
       ? 'fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-1/2 z-20 w-[min(34rem,calc(100%-1.5rem))] -translate-x-1/2 animate-in rounded-xl border bg-background/90 p-2 shadow-lg backdrop-blur duration-300 fade-in slide-in-from-bottom-3'
       : 'border-t bg-sidebar p-4')}>
-      {!floating && <Heading action={spent > 0 && <span className="num text-xs text-muted-foreground">{usd(spent, 3)} this session</span>}>Assistant</Heading>}
+      {!floating && <div className="-mb-1"><Heading action={spent > 0 && <span className="num text-xs text-muted-foreground">{usd(spent, 3)} this session</span>}>Assistant</Heading></div>}
       {(log.length > 0 || busy) && (
         <div className={cn('flex flex-col gap-2.5 overflow-y-auto overscroll-contain', floating ? 'max-h-24 px-1' : 'max-h-44')} aria-label="Instructions so far" aria-live="polite">
           {(floating ? log.slice(-1) : log).map(s => (
