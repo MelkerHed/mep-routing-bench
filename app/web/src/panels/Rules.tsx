@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { Cable, Floor, Objective, Rules } from '../api'
 import { edgeKey, sizeColor, usd } from '../cables'
 import { wave } from '../figures'
-import { Piece } from './Figures'
+import { Piece, press } from './Figures'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
@@ -84,8 +84,8 @@ function Catalogue({ cables, used = [] }: { cables: Cable[]; used?: number[] }) 
   return (
     <div data-testid="catalogue">
       <Read k={c ? `${c.size_mm2} mm² Cu` : 'Cable sizes'} v={c ? say(c) : `${cables[0].size_mm2}–${top} mm² Cu`} />
-      <div className="relative mb-1 flex h-7 cursor-crosshair items-center justify-between rounded-sm select-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50"
-        onPointerMove={e => setI(near(e))} onPointerLeave={() => setI(null)}>
+      <div className="relative mb-1 flex h-7 cursor-crosshair items-center justify-between rounded-sm touch-pan-y select-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50"
+        {...press(e => setI(near(e)))} onPointerLeave={() => setI(null)}>
         {cables.map(x => {
           const d = Math.max(4, 28 * Math.sqrt(x.size_mm2 / top)), on = used.includes(x.size_mm2)
           return <span key={x.size_mm2} data-size={x.size_mm2} data-used={on || undefined} aria-hidden className={cn('shrink-0 rounded-full border transition-opacity duration-150', !on && 'border-foreground/25', c && c !== x && 'opacity-30')}
@@ -107,8 +107,8 @@ function Worth({ years, rate }: { years: number; rate: number }) {
   return (
     <div data-testid="worth">
       <Read k={t ? `A dollar lost in year ${t}` : 'Losses valued'} v={t ? `${usd(w(t), 2)} today` : `${years} yr at ${+(rate * 100).toFixed(1)} %`} />
-      <div className="relative mb-1 flex h-4 cursor-crosshair items-end gap-px rounded-sm select-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50"
-        onPointerMove={e => { const r = e.currentTarget.getBoundingClientRect(); setT(Math.max(1, Math.min(years, Math.ceil((e.clientX - r.left) / r.width * years)))) }}
+      <div className="relative mb-1 flex h-4 cursor-crosshair items-end gap-px rounded-sm touch-pan-y select-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50"
+        {...press(e => { const r = e.currentTarget.getBoundingClientRect(); setT(Math.max(1, Math.min(years, Math.ceil((e.clientX - r.left) / r.width * years)))) })}
         onPointerLeave={() => setT(null)}>
         {Array.from({ length: years }, (_, k) => <span key={k} aria-hidden className={cn('flex-1 rounded-t-xs bg-warn/60 transition-opacity duration-150', t && t !== k + 1 && 'opacity-40')} style={{ height: `${w(k + 1) * 100}%` }} />)}
         <input type="range" className="sr-only" aria-label="Year a dollar is lost in" min={1} max={years} value={t ?? 1} aria-valuetext={`Year ${t ?? 1}: ${usd(w(t ?? 1), 2)} today`}
@@ -150,8 +150,8 @@ function Demand({ floor, onLoad }: { floor: Floor; onLoad?: (id: string) => void
   return (
     <div data-testid="demand">
       <Read k={id ? say(id) : 'Connected load'} v={`${l ? l.kw : total.toFixed(1)} kW`} />
-      <div className="relative mb-1 flex h-3 cursor-pointer items-center gap-0.5 rounded-sm select-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50"
-        onPointerMove={e => setI(at(e))} onPointerLeave={() => setI(null)} onClick={e => onLoad?.(ids[at(e)])}>
+      <div className="relative mb-1 flex h-3 cursor-pointer items-center gap-0.5 rounded-sm touch-pan-y select-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50"
+        {...press(e => setI(at(e)))} onPointerLeave={() => setI(null)} onClick={e => onLoad?.(ids[at(e)])}>
         {rooms.map(r => (
           <span key={r.s.id} aria-hidden className="flex h-2 min-w-px overflow-hidden rounded-xs" style={{ flex: `${r.kw} 0 0` }}>
             {r.ids.map(k => <span key={k} className={cn('transition-opacity duration-150', floor.rooms[k].category === 'lighting' ? 'bg-foreground/20' : 'bg-foreground/55', id && id !== k && 'opacity-30')} style={{ flex: `${floor.rooms[k].kw} 0 0` }} />)}

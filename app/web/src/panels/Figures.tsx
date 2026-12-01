@@ -42,12 +42,15 @@ type PlotProps = {
 
 /** What every chart in the panel shares: the drawing, the marks where it is being read, its values in the column at the
  *  right, and a range input so the arrow keys read it too. */
+/** Reading a drawing by pointer: a finger has no hover, so a press reads too. */
+export const press = (f: (e: React.PointerEvent<HTMLDivElement>) => void) => ({ onPointerDown: f, onPointerMove: f })
+
 export function Plot({ h, line, dots = [], labels, range, onPoint, onPick, children }: PlotProps) {
   const ys = apart(labels.map(l => l.y * h), h), unit = (v: number) => Math.max(0, Math.min(1, v))
   return (
     <div className="flex">
-      <div className={cn('relative min-w-0 flex-1 rounded-sm select-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50', onPick ? 'cursor-pointer' : 'cursor-crosshair')} style={{ height: h }}
-        onPointerMove={e => { const r = e.currentTarget.getBoundingClientRect(); onPoint({ x: unit((e.clientX - r.left) / r.width), y: unit((e.clientY - r.top) / r.height) }) }}
+      <div className={cn('relative min-w-0 flex-1 rounded-sm touch-pan-y select-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50', onPick ? 'cursor-pointer' : 'cursor-crosshair')} style={{ height: h }}
+        {...press(e => { const r = e.currentTarget.getBoundingClientRect(); onPoint({ x: unit((e.clientX - r.left) / r.width), y: unit((e.clientY - r.top) / r.height) }) })}
         onPointerLeave={() => onPoint(null)} onClick={onPick}>
         {children}
         {line != null && <span className="pointer-events-none absolute inset-y-0 w-px bg-border" style={{ left: `${line * 100}%` }} />}
@@ -166,8 +169,8 @@ export function CableLaid({ bom, cables, aside }: { bom: BomLine[]; cables: Cabl
     <div className="flex flex-col gap-1" data-testid="cable-laid">
       <Heading action={<Pair v={b ? <><span className="mr-2 text-xs text-muted-foreground">{b.size_mm2} mm²</span>{b.length_m.toFixed(1)} m</> : `${(+total.toFixed(1)).toLocaleString('en-US')} m`}
         d={b ? `${b.runs} ${b.runs === 1 ? 'run' : 'runs'}` : aside} />}>Cable laid</Heading>
-      <div className="relative mr-16 flex h-4 cursor-crosshair items-center gap-0.5 rounded-sm select-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50"
-        onPointerMove={e => { const r = e.currentTarget.getBoundingClientRect(); setI(under(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)))) }}
+      <div className="relative mr-16 flex h-4 cursor-crosshair items-center gap-0.5 rounded-sm touch-pan-y select-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50"
+        {...press(e => { const r = e.currentTarget.getBoundingClientRect(); setI(under(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)))) })}
         onPointerLeave={() => setI(null)}>
         {sizes.map(s => <span key={s.size_mm2} aria-hidden className={cn('min-w-0.5 rounded-xs transition-opacity duration-150', b && b !== s && 'opacity-25')}
           style={{ flex: `${s.length_m} 0 0`, height: thick(s.size_mm2), background: sizeColor(s.size_mm2, cables) }} />)}
@@ -209,8 +212,8 @@ export function Route({ runs, limit, cables, onPick }: { runs: Row[]; limit: num
   const say = (x: Row) => `${x.ref}, ${x.size_mm2} mm²: ${x.length_m.toFixed(1)} m, ${x.drop_pct.toFixed(2)} % drop`
   return (
     <figure className="flex flex-col" data-testid="route">
-      <div className="relative cursor-pointer rounded-sm select-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50"
-        onPointerMove={e => setI(at(e))} onPointerLeave={() => setI(null)} onClick={e => onPick?.(runs[at(e)])}>
+      <div className="relative cursor-pointer rounded-sm touch-pan-y select-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50"
+        {...press(e => setI(at(e)))} onPointerLeave={() => setI(null)} onClick={e => onPick?.(runs[at(e)])}>
         <div className="flex h-4 items-center gap-0.5" aria-hidden>
           {runs.map(x => <span key={x.ref} className={cn('min-w-0.5 rounded-xs transition-opacity duration-150', r && r !== x && 'opacity-25')}
             style={{ flex: `${x.length_m} 0 0`, height: thick(x.size_mm2), background: sizeColor(x.size_mm2, cables) }} />)}

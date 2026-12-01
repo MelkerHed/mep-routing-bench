@@ -249,6 +249,10 @@ test('the design basis draws the supply and the load, and a circuit picked there
   const year = page.getByLabel('Year a dollar is lost in')
   await year.focus()
   await expect(year).toHaveAttribute('aria-valuetext', 'Year 1: $0.95 today')
+  // A finger has no hover: a press alone reads the drawing.
+  const discs = page.getByTestId('catalogue').locator('div.relative'), box = (await discs.boundingBox())!
+  await discs.dispatchEvent('pointerdown', { clientX: box.x + box.width - 2, clientY: box.y + box.height / 2, pointerType: 'touch' })
+  await expect(page.getByTestId('catalogue')).toContainText('120 mm² Cu')
 })
 
 test('the board is its ways: each feeder with the current it carries, and a way picked there is selected', async ({ page }) => {

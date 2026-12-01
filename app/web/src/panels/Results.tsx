@@ -214,7 +214,7 @@ function LoadFacts({ floor, solution, id, onSelect }: { floor: Floor; solution: 
     <div className="font-medium">{id} <span className="font-normal text-muted-foreground">{l.name}</span></div>
     <dl>
       <Fact k="Demand" v={`${l.kw} kW`} />
-      <Fact k="Circuit" v={l.category} />
+      <Fact k="Circuit" v={<span className="capitalize">{l.category}</span>} />
       {r && <Fact k="Voltage drop" v={`${r.drop_pct.toFixed(2)} % of ${r.limit_pct} %`} />}
     </dl>
     {r && solution && <Route runs={chain(solution.rows, id)} limit={r.limit_pct} cables={floor.cables} onPick={x => onSelect?.({ kind: 'arc', id: edgeKey(x.from, x.to) })} />}
