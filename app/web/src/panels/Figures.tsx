@@ -2,8 +2,8 @@
 // falls along the cables, cable as copper of a thickness and a length. All of them read the same way: point, or use the arrows.
 import { useMemo, useState } from 'react'
 import type { BomLine, Cable, LoadResult, Row } from '../api'
-import { headroom, sizeColor, thick, usd } from '../cables'
-import { apart, falls, payback, route, spentBy, type Cost, type Econ } from '../figures'
+import { headroom, nearRating, sizeColor, thick, usd } from '../cables'
+import { apart, falls, level, payback, route, spentBy, type Cost, type Econ } from '../figures'
 import { Heading } from './Rules'
 import { cn } from '@/lib/utils'
 
@@ -175,5 +175,18 @@ export function CableLaid({ bom, cables, aside }: { bom: BomLine[]; cables: Cabl
           onChange={e => setI(+e.target.value)} onBlur={() => setI(null)} />
       </div>
     </div>
+  )
+}
+
+/** What loading is: how much of the copper the current takes. The conductor's cross-section, to scale with the thickest
+ *  cable in the design (`top`), filled by area to the share of its rating in use. It turns amber within a tenth of the rating and red past it. */
+export function Loaded({ row, cables, top }: { row: Row; cables: Cable[]; top: number }) {
+  const share = row.current_a / row.rating_a, d = Math.max(14, 40 * Math.sqrt(row.size_mm2 / top))
+  return (
+    <span role="img" aria-label={`Loaded to ${Math.round(share * 100)} % of its rating`} data-testid="loaded"
+      className="relative shrink-0 overflow-hidden rounded-full border-[1.5px] bg-background" style={{ width: d, height: d, borderColor: sizeColor(row.size_mm2, cables) }}>
+      <span className={cn('absolute inset-x-0 bottom-0 transition-[height] duration-300 ease-out', share > 1 ? 'bg-destructive' : nearRating(row) ? 'bg-warn' : 'opacity-50')}
+        style={{ height: `${level(share) * 100}%`, background: nearRating(row) ? undefined : sizeColor(row.size_mm2, cables) }} />
+    </span>
   )
 }

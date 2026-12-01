@@ -52,3 +52,19 @@ export function apart(ys: number[], h: number, gap = 16): number[] {
   for (let i = out.length - 1; i >= 0; i--) out[i] = Math.min(out[i], i < out.length - 1 ? out[i + 1] - gap : h - gap / 2)
   return out
 }
+
+/** How high a round conductor is filled when a share `p` of its cross-section is in use, as a share of its diameter:
+ *  half the area is half the height, a quarter of the area is three tenths. */
+export function level(p: number): number {
+  if (p <= 0 || p >= 1) return p <= 0 ? 0 : 1
+  const part = (h: number) => { const a = Math.acos(1 - 2 * h); return (a - Math.sin(a) * Math.cos(a)) / Math.PI }
+  let lo = 0, hi = 1
+  for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (part(m) < p) lo = m; else hi = m }
+  return (lo + hi) / 2
+}
+
+/** One phase of an alternating supply as a path: `turns` cycles across `w`, `lag` degrees behind the first phase. */
+export function wave(w: number, h: number, lag: number, turns = 1.5, swing = 1): string {
+  const a = (h / 2 - 1) * swing
+  return Array.from({ length: w / 4 + 1 }, (_, i) => `${i ? 'L' : 'M'}${i * 4},${(h / 2 - a * Math.sin(2 * Math.PI * turns * i * 4 / w - lag * Math.PI / 180)).toFixed(1)}`).join('')
+}

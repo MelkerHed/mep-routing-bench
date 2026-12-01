@@ -2,10 +2,10 @@ import { BanIcon, CheckIcon, CircleCheckIcon, PlayIcon, TriangleAlertIcon } from
 import { useEffect, useRef, useState } from 'react'
 import type { Floor, Solved, TracePoint } from '../api'
 import { toast } from 'sonner'
-import { edgeKey, said, sizeColor, usd } from '../cables'
+import { edgeKey, said, usd } from '../cables'
 import { convergence } from '../convergence'
 import type { Edit, Selection } from '../Plan'
-import { CableLaid, CostCurve, DropTree, Ends, Line, Plot } from './Figures'
+import { CableLaid, CostCurve, DropTree, Ends, Line, Loaded, Plot } from './Figures'
 import { Fact, Heading } from './Rules'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
@@ -168,7 +168,7 @@ export function ResultPanel({ solution, stale, proving, trace, onReplay, baselin
         <section className="border-t py-4">
           <DropTree rows={solution.rows} loads={solution.loads} cables={floor.cables} onPick={onPick} picked={picked} />
           {/* The volts that fall along a cable are the watts it turns to heat, so the losses sit under the drop. */}
-          <dl><Line k="Losses at full load" v={`${(v.loss_w / 1000).toFixed(2)} kW`} d={beside(v.loss_w, baseline?.loss_w, a => `${(a / 1000).toFixed(2)} kW`, `of ${kw.toFixed(1)} kW`)} /></dl>
+          <dl><Line k="Losses at full load" v={`${(v.loss_w / 1000).toFixed(2)} kW`} d={beside(v.loss_w, baseline?.loss_w, a => `${(a / 1000).toFixed(2)} kW`, `${(v.loss_w / kw / 10).toFixed(1)} %`)} /></dl>
         </section>
       )}
 
@@ -261,14 +261,16 @@ export function Inspector({ floor, solution, selected, banned, onToggleBan, edit
   return (
     <section className="flex animate-in flex-col gap-1 duration-200 fade-in slide-in-from-bottom-1" aria-label="Selected run">
       <Heading>Selection</Heading>
-      <div className="flex items-center gap-2 font-medium">
-        {row && <span className="h-1.5 w-4 rounded-full" style={{ background: sizeColor(row.size_mm2, floor.cables) }} />}
-        {row ? `${row.ref} · ${row.from} → ${row.to}` : `${a} – ${b}`}
+      <div className="flex min-h-10 items-center gap-2.5">
+        {row && <Loaded row={row} cables={floor.cables} top={Math.max(...solution!.rows.map(r => r.size_mm2))} />}
+        <div className="flex min-w-0 flex-col">
+          <span className="truncate font-medium">{row ? `${row.ref} · ${row.from} → ${row.to}` : `${a} – ${b}`}</span>
+          {row && <span className="num text-xs text-muted-foreground">{row.size_mm2} mm² Cu</span>}
+        </div>
       </div>
       <dl>
         <Fact k="Length" v={`${len} m`} />
         {row ? <>
-          <Fact k="Cable" v={`${row.size_mm2} mm² Cu`} />
           <Fact k="Current" v={`${row.current_a.toFixed(1)} A of ${row.rating_a} A`} />
           <Fact k="Drop on this run" v={`${row.drop_pct.toFixed(3)} %`} />
           <Fact k="Drop from riser" v={`${row.drop_from_riser_pct.toFixed(3)} %`} />

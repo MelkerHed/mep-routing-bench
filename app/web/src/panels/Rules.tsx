@@ -1,7 +1,8 @@
 import { RotateCcwIcon, XIcon } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Floor, Objective, Rules } from '../api'
 import { edgeKey, usd } from '../cables'
+import { wave } from '../figures'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
@@ -9,6 +10,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@/
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { cn } from '@/lib/utils'
 
 export const DEFAULT_RULES: Rules = { banned_edges: [], min_size_mm2: 0, vdrop_pct: { lighting: 3, power: 5 } }
 
@@ -20,6 +22,7 @@ type Props = {
   setObjective: (o: Objective) => void
   onAllow: (a: string, b: string) => void
   onPick: (edge: string) => void
+  onLoad?: (id: string) => void
   onDraw: (tray: [string, string]) => void
 }
 
@@ -59,10 +62,59 @@ function Limit({ id, label, value, onCommit }: { id: string; label: string; valu
   )
 }
 
-export function RulesPanel({ floor, rules, setRules, objective, setObjective, onAllow, onPick, onDraw }: Props) {
+// The colours the three line conductors carry under IEC 60445: brown, black, grey.
+const LINES: [string, number][] = [['#9aa0aa', 240], ['#1f2328', 120], ['#8a5a3c', 0]]
+
+/** What the supply is: three voltages a third of a turn apart, in the colours of their conductors, and the first phase's
+ *  current (dashed) running behind its voltage by the angle the power factor names. */
+function Phases({ pf }: { pf: number }) {
+  const W = 224, H = 28, lag = Math.acos(pf) * 180 / Math.PI
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="my-1 block h-7 w-full" role="img" data-testid="phases"
+      aria-label={`Three phases a third of a turn apart; the current runs ${lag.toFixed(0)}° behind its voltage`}>
+      {LINES.map(([c, at]) => <path key={at} d={wave(W, H, at)} fill="none" stroke={c} strokeWidth="1.25" vectorEffect="non-scaling-stroke" />)}
+      <path d={wave(W, H, lag, 1.5, 0.6)} fill="none" stroke={LINES[2][0]} strokeWidth="1.25" strokeDasharray="2 2.5" vectorEffect="non-scaling-stroke" />
+    </svg>
+  )
+}
+
+/** What the load is: every circuit as a piece as wide as its kilowatts, room by room, the hungriest room first, lighting the
+ *  lighter part of each. Point to read a circuit; a click finds it on the plan. */
+function Demand({ floor, onLoad }: { floor: Floor; onLoad?: (id: string) => void }) {
+  const [i, setI] = useState<number | null>(null)
+  const rooms = useMemo(() => floor.spaces.filter(s => s.loads.length > 0)
+    .map(s => ({ s, kw: s.loads.reduce((t, id) => t + floor.rooms[id].kw, 0), ids: [...s.loads].sort((a, b) => floor.rooms[b].kw - floor.rooms[a].kw) }))
+    .sort((a, b) => b.kw - a.kw), [floor])
+  const ids = rooms.flatMap(r => r.ids), total = Object.values(floor.rooms).reduce((t, r) => t + r.kw, 0)
+  const id = i == null ? null : ids[Math.min(i, ids.length - 1)], l = id ? floor.rooms[id] : null
+  const say = (k: string) => `${rooms.find(r => r.ids.includes(k))!.s.name} ${floor.rooms[k].category}`
+  const under = (share: number) => { let kw = share * total; const k = ids.findIndex(x => (kw -= floor.rooms[x].kw) <= 0); return k < 0 ? ids.length - 1 : k }
+  // The circuit under the pointer. A tap has no move before it, so the click reads its own place.
+  const at = (e: React.PointerEvent | React.MouseEvent) => { const r = e.currentTarget.getBoundingClientRect(); return under(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))) }
+  return (
+    <div data-testid="demand">
+      <div className="flex items-baseline justify-between gap-4 py-1">
+        <span className="truncate text-muted-foreground">{id ? say(id) : 'Connected load'}</span>
+        <span className="num shrink-0">{l ? l.kw : total.toFixed(1)} kW</span>
+      </div>
+      <div className="relative mb-1 flex h-3 cursor-pointer items-center gap-0.5 rounded-sm select-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50"
+        onPointerMove={e => setI(at(e))} onPointerLeave={() => setI(null)} onClick={e => onLoad?.(ids[at(e)])}>
+        {rooms.map(r => (
+          <span key={r.s.id} aria-hidden className="flex h-2 min-w-px overflow-hidden rounded-xs" style={{ flex: `${r.kw} 0 0` }}>
+            {r.ids.map(k => <span key={k} className={cn('transition-opacity duration-150', floor.rooms[k].category === 'lighting' ? 'bg-foreground/20' : 'bg-foreground/55', id && id !== k && 'opacity-30')} style={{ flex: `${floor.rooms[k].kw} 0 0` }} />)}
+          </span>
+        ))}
+        <input type="range" className="sr-only" aria-label="Circuit, hungriest room first" min={0} max={ids.length - 1} value={i ?? 0}
+          aria-valuetext={`${say(ids[i ?? 0])}: ${floor.rooms[ids[i ?? 0]].kw} kW`}
+          onFocus={() => setI(v => v ?? 0)} onChange={e => setI(+e.target.value)} onBlur={() => setI(null)} onKeyDown={e => { if (e.key === 'Enter' && id) onLoad?.(id) }} />
+      </div>
+    </div>
+  )
+}
+
+export function RulesPanel({ floor, rules, setRules, objective, setObjective, onAllow, onPick, onLoad, onDraw }: Props) {
   const open = Object.entries(floor.tray_options).filter(([k, o]) => o.why === null && !floor.routes[k]) // where a tray can still be drawn
   const changed = JSON.stringify(rules) !== JSON.stringify(DEFAULT_RULES)
-  const kw = Object.values(floor.rooms).reduce((s, r) => s + r.kw, 0)
   return (
     <div className="flex flex-col gap-5">
       <section className="flex flex-col gap-2">
@@ -166,7 +218,10 @@ export function RulesPanel({ floor, rules, setRules, objective, setObjective, on
         <dl>
           <Fact k="Supply" v={`${floor.voltage_v} V, 3-phase`} />
           <Fact k="Power factor" v={floor.power_factor} />
-          <Fact k="Connected load" v={`${kw.toFixed(1)} kW`} />
+        </dl>
+        <Phases pf={floor.power_factor} />
+        <Demand floor={floor} onLoad={onLoad} />
+        <dl>
           <Fact k="Circuits" v={Object.keys(floor.rooms).length} />
           <Fact k="Cable sizes" v={`${floor.cables[0].size_mm2}–${floor.cables.at(-1)!.size_mm2} mm² Cu`} />
           <Fact k="Installation" v={`$${floor.install_usd_m}/m`} />

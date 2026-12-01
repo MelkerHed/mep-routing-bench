@@ -126,8 +126,10 @@ test('the plan colours cables by loading, drop or losses, flags runs near their 
     await expect(cable).not.toHaveAttribute('stroke', bySize!)
   }
   await expect(page.getByLabel('Cable colours')).toContainText('W/m lost')
+  await expect(page.locator('[data-heat] polyline')).not.toHaveCount(0) // losses are heat: the lossy runs glow
   await page.getByRole('radio', { name: 'Size' }).click()
   await expect(cable).toHaveAttribute('stroke', bySize!)
+  await expect(page.locator('[data-heat]')).toHaveCount(0)
   await page.getByRole('button', { name: 'Power flow' }).click()
   await expect(page.locator('.cable-flow')).toHaveCount(0)
 })
@@ -213,6 +215,22 @@ test('a cable picked on the plan opens its row in the cable schedule', async ({ 
   await expect(page.getByRole('tab', { name: 'Cable schedule' })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('row', { selected: true })).toContainText('T0_4')
   await expect(page.getByLabel('Selected run')).toContainText(/mm² Cu/)
+  await expect(page.getByLabel('Selected run').getByRole('img')).toHaveAccessibleName(/^Loaded to \d+ % of its rating$/) // its cross-section, filled
+})
+
+test('the design basis draws the supply and the load, and a circuit picked there is found on the plan', async ({ page }) => {
+  await solved(page)
+  await expect(page.getByTestId('phases')).toHaveAccessibleName(/the current runs 26° behind its voltage/)
+  const basis = page.getByTestId('demand')
+  await expect(basis).toContainText('99.9 kW')
+  const circuit = page.getByLabel('Circuit, hungriest room first')
+  await circuit.focus()
+  await expect(circuit).toHaveAttribute('aria-valuetext', 'Comms room power: 30.2 kW')
+  await expect(basis).toContainText('Comms room power')
+  await circuit.press('ArrowRight')
+  await expect(basis).toContainText('Comms room lighting')
+  await circuit.press('Enter')
+  await expect(page.getByLabel('Selected load')).toContainText('COM-L')
 })
 
 test('the bill of materials adds up to the build cost and exports as CSV', async ({ page }) => {

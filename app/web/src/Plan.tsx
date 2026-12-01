@@ -2,7 +2,7 @@ import { ActivityIcon, BanIcon, EraserIcon, Grid3x3Icon, MaximizeIcon, MinusIcon
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import type { Door, Floor, Pt, Row, Solved, Space } from './api'
-import { cableColor, edgeKey, feedPath, headroom, nearRating, scaleOf, strokeFor, usd, type ColorBy } from './cables'
+import { cableColor, edgeKey, feedPath, headroom, measure, nearRating, scaleOf, strokeFor, usd, type ColorBy } from './cables'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { Toggle } from '@/components/ui/toggle'
@@ -372,6 +372,7 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
             <pattern id="core" width="0.5" height="0.5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
               <line x1="0" y1="0" x2="0" y2="0.5" stroke={HAIR} strokeWidth="0.06" />
             </pattern>
+            <filter id="heat" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="0.4" /></filter>
           </defs>
           <rect x={vb.x} y={vb.y} width={vb.w} height={vb.h} fill="url(#desk)" />
           <rect x={0} y={0} width={w} height={d} fill="#ffffff" />
@@ -448,6 +449,16 @@ export function Plan({ floor, solution, colorBy, banned, pinned, selected, onSel
             </text>
           ))}
 
+          {/* Losses are heat: coloured by losses, each run glows as wide and as strong as the watts it sheds per metre. */}
+          {colorBy === 'loss' && (
+            <g data-heat filter="url(#heat)" className="tag-in">
+              {[...used].map(([k, row]) => {
+                const m = Math.min(1, measure('loss', row, scale))
+                return m > 0.08 && <polyline key={k} points={line(floor.routes[k])} fill="none" stroke={tint(row)} strokeOpacity={0.2 + 0.5 * m}
+                  strokeWidth={strokeFor(row.size_mm2) + 0.3 + 1.1 * m} strokeLinecap="round" strokeLinejoin="round" />
+              })}
+            </g>
+          )}
           {/* cables on their real route, white-cased so crossings stay readable */}
           {floor.edges.map(([a, b]) => {
             const k = edgeKey(a, b), row = used.get(k), pts = floor.routes[k]

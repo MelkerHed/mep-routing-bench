@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Row } from './api'
-import { annuity, apart, falls, payback, route, spentBy } from './figures'
+import { annuity, apart, falls, level, payback, route, spentBy, wave } from './figures'
 
 const e = { discount_rate: 0.05, years: 25 }
 const run = (from: string, to: string, length_m: number, drop_from_riser_pct: number) => ({ from, to, length_m, drop_from_riser_pct, size_mm2: 16 }) as Row
@@ -41,4 +41,17 @@ it('keeps labels a line apart and inside the chart', () => {
   expect(apart([30, 34], 72)).toEqual([30, 46])
   expect(apart([60, 70], 72)).toEqual([48, 64])
   expect(apart([2], 72)).toEqual([8])
+})
+
+it('fills a round conductor by area, not by height', () => {
+  expect(level(0)).toBe(0)
+  expect(level(1.2)).toBe(1)
+  expect(level(0.5)).toBeCloseTo(0.5, 4)
+  expect(level(0.25)).toBeCloseTo(0.298, 3)
+  expect(level(0.25) + level(0.75)).toBeCloseTo(1, 4)
+})
+
+it('draws a phase that starts at zero and one that lags it', () => {
+  expect(wave(8, 20, 0, 1)).toBe('M0,10.0L4,10.0L8,10.0') // crosses zero at each half turn
+  expect(wave(8, 20, 90, 0.5)).toBe('M0,19.0L4,10.0L8,1.0') // a quarter turn behind: starts at its trough
 })
